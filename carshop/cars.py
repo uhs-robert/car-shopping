@@ -161,10 +161,16 @@ def _car(
 
 
 def _model(vehicle_id: str, state: dict, all_cars: list[dict], facts: dict) -> dict:
-    offers = [o for o in state["offers"] if o["vehicle_id"] == vehicle_id]
+    car_ids = [c["id"] for c in all_cars if c["vehicle_id"] == vehicle_id]
+    # An offer with a VIN is about that car, whose model may have been corrected since the offer.
+    offers = [
+        o
+        for o in state["offers"]
+        if (o["car_id"] in car_ids if o["car_id"] else o["vehicle_id"] == vehicle_id)
+    ]
     return {
         "id": vehicle_id,
-        "car_ids": [c["id"] for c in all_cars if c["vehicle_id"] == vehicle_id],
+        "car_ids": car_ids,
         "loose_offer_ids": [o["id"] for o in _newest_first(offers) if not o["car_id"]],
         "specs": {key: _model_spec(spec, facts) for key, spec in schema.SPECS.items()},
         **_prices(offers),

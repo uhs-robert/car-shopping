@@ -104,8 +104,10 @@ def _update_config(ws: Workspace, body: dict) -> dict:
 
 def _owner_fact(ws: Workspace, body: dict) -> dict:
     """A correction typed in the dashboard: {vin or vehicle_id, name, value}; empty removes it."""
+    value = body.get("value")
     written, _ = ws.set_specs(
-        {str(body.get("name", "")): str(body.get("value") or "")},
+        # 0 and false are answers; only a missing or empty value clears.
+        {str(body.get("name", "")): "" if value is None else str(value)},
         "owner",
         vin=str(body.get("vin") or ""),
         vehicle_id=str(body.get("vehicle_id") or ""),
@@ -168,7 +170,9 @@ def _route_api(ws: Workspace, method: str, parts: list[str], query: dict, body) 
     head = parts[0] if parts else ""
     if method == "GET":
         if parts == ["state"]:
-            return _json(cars.with_cars(ws, analysis.build_state(ws)))
+            # Both read the car records, so no save may land between them.
+            with WRITE_LOCK:
+                return _json(cars.with_cars(ws, analysis.build_state(ws)))
         if parts == ["config"]:
             return _json(ws.read_config())
         if parts == ["schema"]:

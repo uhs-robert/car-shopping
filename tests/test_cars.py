@@ -8,7 +8,7 @@ import tempfile
 import unittest
 import unittest.mock
 import zipfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
@@ -156,6 +156,27 @@ class SpecTests(CarTestCase):
         self.ws.set_specs({"mpg": ""}, "owner", vin=VIN)
         self.assertEqual(self.ws.read_table("specs"), [])
 
+    def test_set_specs_cannot_replace_the_owners_value(self):
+        written, _ = self.ws.set_specs({"drivetrain": "FWD"}, "owner", vin=VIN)
+        argv = ["--workspace", str(self.ws.path), "set", "specs", written[0]["id"], "value=AWD"]
+        err = StringIO()
+        with redirect_stderr(err), redirect_stdout(StringIO()):
+            self.assertNotEqual(cli.main(argv), 0)
+        self.assertIn("specs set", err.getvalue())
+        self.assertEqual(self.ws.read_table("specs")[0]["value"], "FWD")
+
+    def test_a_padded_vehicle_id_names_the_same_model(self):
+        self.ws.set_specs({"cargo": "39"}, "owner", vehicle_id="suv")
+        _, skipped = self.ws.set_specs({"cargo": "52"}, "listing", vehicle_id="suv ")
+        self.assertEqual((len(skipped), len(self.ws.read_table("specs"))), (1, 1))
+
+    def test_removing_an_unknown_spec_or_model_is_an_error(self):
+        self.ws.set_specs({"drivetrain": "AWD"}, "owner", vin=VIN)
+        for values, subject in (({"drivetrian": ""}, {"vin": VIN}), ({"mpg": ""}, {"vehicle_id": "sux"})):
+            with self.assertRaises(ValidationError, msg=values):
+                self.ws.set_specs(values, "owner", **subject)
+        self.assertEqual(self.ws.set_specs({"mpg": ""}, "owner", vin=VIN), ([], []))
+
     def test_a_spec_added_to_the_list_needs_nothing_else(self):
         self.offer()
         spec = {"key": "towing", "label": "Towing limit", "kind": "number", "unit": "lb", "level": "extra"}
@@ -185,6 +206,47 @@ class RenameAndDeleteTests(CarTestCase):
             self.ws.rename_car(VIN, "5XYEXAMPLE0000002")
         self.assertEqual(len(self.ws.read_table("cars")), 2)
 
+    def test_rename_onto_the_car_that_holds_the_only_notes_keeps_them(self):
+        self.offer(vin="5XYEXAMPLE000000L")
+        self.ws.save_car(VIN, {"pros": "Quiet"})
+        self.ws.set_specs({"mpg": "25"}, "sticker", vin=VIN)
+        self.ws.save_car("5XYEXAMPLE000000L", {"interest": ""})
+        self.ws.rename_car("5XYEXAMPLE000000L", VIN)
+        car = car_of(self.ws, VIN)
+        self.assertEqual(
+            (car["pros"], car["specs"]["mpg"]["value"], len(car["offer_ids"])), (["Quiet"], "25", 1)
+        )
+        self.assertEqual([r["id"] for r in self.ws.read_table("cars")], [VIN])
+
+    def test_a_half_finished_rename_completes_on_retry(self):
+        typo = "5XYEXAMPLE000000L"
+        self.offer(vin=typo)
+        self.ws.save_car(typo, {"pros": "Quiet"})
+        self.ws.set_specs({"mpg": "25"}, "sticker", vin=typo)
+        write = self.ws.write_table
+
+        def fail_on_specs(table, rows):
+            if table == "specs":
+                raise OSError("locked")
+            write(table, rows)
+
+        with unittest.mock.patch.object(self.ws, "write_table", fail_on_specs), self.assertRaises(OSError):
+            self.ws.rename_car(typo, VIN)
+        self.ws.rename_car(typo, VIN)
+        car = car_of(self.ws, VIN)
+        self.assertEqual(
+            (car["pros"], car["specs"]["mpg"]["value"], len(car["offer_ids"])), (["Quiet"], "25", 1)
+        )
+        self.assertEqual([c["id"] for c in state_of(self.ws)["cars"]], [VIN])
+
+    def test_a_refused_rename_never_advises_deleting(self):
+        self.ws.set_specs({"mpg": "25"}, "owner", vin=VIN)
+        self.ws.set_specs({"mpg": "30"}, "listing", vin="5XYEXAMPLE0000002")
+        with self.assertRaises(ValidationError) as refusal:
+            self.ws.rename_car(VIN, "5XYEXAMPLE0000002")
+        self.assertNotIn("delete", str(refusal.exception))
+        self.assertEqual(len(self.ws.read_table("specs")), 2)
+
     def test_a_car_with_notes_but_no_offers_stays_listed(self):
         offer = self.offer()
         self.ws.save_car(VIN, {"drive_notes": "Quiet"})
@@ -202,6 +264,18 @@ class RenameAndDeleteTests(CarTestCase):
         self.ws.update_row("vehicles", "suv", {"pros": "a; b", "drive_notes": 'Line "one"\nline two\x7f'})
         row = next(v for v in self.ws.read_table("vehicles") if v["id"] == "suv")
         self.assertEqual((row["pros"], row["drive_notes"]), ("a; b", 'Line "one"\nline two\x7f'))
+
+
+class ModelTests(CarTestCase):
+    def test_a_models_prices_follow_the_car_not_the_offers_model(self):
+        offer = self.offer(vehicle_id="")
+        self.ws.save_car(VIN, {"vehicle_id": "suv"})
+        moved = self.offer(vin="5XYEXAMPLE0000002", otd="29000")
+        self.ws.save_car("5XYEXAMPLE0000002", {"vehicle_id": "other"})
+        models = {m["id"]: m for m in state_of(self.ws)["models"]}
+        self.assertEqual(
+            (models["suv"]["best_offer"], models["other"]["best_offer"]), (offer["id"], moved["id"])
+        )
 
 
 class BestOfferAndSoldTests(CarTestCase):
@@ -274,6 +348,15 @@ class ApiAndCliTests(CarTestCase):
         self.assertEqual(car_of(self.ws, VIN)["specs"]["mpg"]["source"], "owner")
         self.assertEqual(self.call("POST", "/api/cars", {"id": VIN.lower()})[0], 400)
         self.assertEqual(self.call("POST", "/api/cars", {"id": ""})[0], 400)
+
+    def test_a_zero_or_false_value_is_saved_and_only_an_empty_one_clears(self):
+        for name, value, saved in (("odometer", 0, "0"), ("heated_seats", False, "no")):
+            status, _ = self.call("POST", "/api/spec-facts", {"vin": VIN, "name": name, "value": value})
+            self.assertEqual(status, 200)
+            self.assertEqual({r["name"]: r["value"] for r in self.ws.read_table("specs")}[name], saved)
+        for body in ({"value": None}, {}):
+            self.call("POST", "/api/spec-facts", {"vin": VIN, "name": "odometer", **body})
+        self.assertEqual([r["name"] for r in self.ws.read_table("specs")], ["heated_seats"])
 
     def test_cli_fills_lists_renames_and_exports(self):
         self.offer()

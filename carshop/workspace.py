@@ -280,6 +280,8 @@ class Workspace:
         written unless every value is valid.
         """
         vin_key = schema.car_id(vin) if vin else ""
+        # Rows are stored stripped, so an unstripped id would miss the fact it is meant to replace.
+        vehicle_id = vehicle_id.strip()
         if vin and not vin_key:
             raise ValidationError([f"vin must be a VIN, got {vin!r}"])
         rows = self.read_table("specs")
@@ -295,6 +297,11 @@ class Workspace:
                     errors.append(f"{name}: leave an unknown value out; only the owner removes a fact")
                 elif old:
                     rows.remove(old)
+                # A removal skips validate_row, so a typo here would otherwise pass as done.
+                elif name not in schema.SPECS:
+                    errors.append(f"unknown spec {name!r}; specs: {', '.join(schema.SPECS)}")
+                elif vehicle_id and vehicle_id not in vehicles:
+                    errors.append(f"vehicle_id {vehicle_id!r} is not a known vehicle")
                 continue
             while f"s{number}" in taken:
                 number += 1
@@ -339,12 +346,25 @@ class Workspace:
         ]
         if not any(matches_by_table):
             raise ValidationError([f"no car has VIN {old_key}"])
-        if old_key != new_key and (
-            any(schema.car_id(r["id"]) == new_key for r in cars)
-            or any(schema.car_id(r["vin"]) == new_key for r in specs)
-        ):
-            # Two sets of notes cannot be merged without choosing what to drop.
-            raise ValidationError([f"{new_key} already has its own notes or specs; delete one set first"])
+        if old_key != new_key:
+            old_cars, old_specs = matches_by_table[0], matches_by_table[1]
+            new_cars = [r for r in cars if schema.car_id(r["id"]) == new_key]
+            new_names = {r["name"] for r in specs if schema.car_id(r["vin"]) == new_key}
+            # Only what both VINs hold collides. A rename that stopped between two files leaves each
+            # table under one VIN, so running it again is never refused.
+            clashes = sorted(new_names & {r["name"] for r in old_specs})
+            if any(map(_has_notes, old_cars)) and any(map(_has_notes, new_cars)):
+                clashes.insert(0, "car notes")
+            if clashes:
+                raise ValidationError(
+                    [
+                        f"{old_key} and {new_key} both have their own {', '.join(clashes)}; "
+                        f"move what you want to keep onto {new_key}, then rename again"
+                    ]
+                )
+            if old_cars and new_cars:
+                blank = old_cars if not any(map(_has_notes, old_cars)) else new_cars
+                cars = [r for r in cars if r not in blank]
         for matches, column in zip(matches_by_table, ("id", "vin", "vin"), strict=True):
             for row in matches:
                 row[column] = new_key
@@ -401,6 +421,10 @@ def _table_spec(table: str) -> schema.Table:
 def _row_key(table: str, row_id: str) -> str:
     """Car ids are VINs, typed in any case and with spaces."""
     return schema.car_id(row_id) if table == "cars" else row_id
+
+
+def _has_notes(car_row: dict) -> bool:
+    return any(value for column, value in car_row.items() if column != "id")
 
 
 def _subject(spec_row: dict) -> tuple[str, str]:

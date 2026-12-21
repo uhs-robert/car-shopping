@@ -235,6 +235,9 @@ def cmd_add(args) -> int:
 
 def cmd_set(args) -> int:
     ws, changes = _workspace(args), _parse_pairs(args.fields)
+    # A plain edit could replace the owner's value and leave "owner" as the source of the new one.
+    if args.table == "specs":
+        raise ValidationError(["record facts with `specs set --source ...`, which keeps the owner's values"])
     # A car known only from offers has no row yet, and setting something on it adds one.
     if args.table == "cars":
         row = ws.save_car(args.id, changes)
