@@ -394,10 +394,14 @@ function fix_form(button) {
   const now = fact.varies ? "varies" : fact.value || "";
   const choices = spec.kind === "yesno" ? ["yes", "no"] : spec.choices;
   const options = choices && [...choices, ...(on === "model" ? ["varies"] : [])];
+  // An emptied car value is inherited again when the model has one.
+  const fallback = on === "car" && !spec.car_only && model_of(car_of(id).vehicle_id)?.specs[key].value != null;
+  const empty_label = fallback ? "Use model value" : "Unknown";
   const control = options
-    ? `<select name="value"><option value="">Unknown</option>${options.map((c) => `<option ${c === now ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
+    ? `<select name="value"><option value="">${empty_label}</option>${options.map((c) => `<option ${c === now ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
     : `<input type="text" name="value" value="${esc(now)}">`;
-  const note = `Leave empty if unknown. Saved with you as the source, and Claude will not overwrite it.${on === "model" ? ' "varies" means it differs from car to car.' : ""}`;
+  const emptied = fallback ? "goes back to the model's value" : "removes the value, and it can be filled in again";
+  const note = `${options ? `"${empty_label}"` : "Empty"} ${emptied}. A value you save is yours, and Claude will not overwrite it.${on === "model" ? ' "varies" means it differs from car to car.' : ""}`;
   open_form(`Correct ${spec.label.toLowerCase()}`, `<div class="field"><label>${esc(spec.label)}</label>${control}<p class="small muted">${esc(note)}</p></div>`,
     (body) => api("POST", "/spec-facts", { [on === "car" ? "vin" : "vehicle_id"]: id, name: key, value: body.value }));
 }

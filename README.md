@@ -45,7 +45,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 | `context <dealer id> [--round N] [--json]` | facts to cite and the filled round template |
 | `config get [key]`, `config set key value` | settings as `section.key` |
 | `round advance` | move to the next round |
-| `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`, `cars`, `specs`) with `key=value` fields |
+| `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`, `cars`, `specs`) with `key=value` fields; `set specs` is refused, use `specs set` |
 | `cars list`, `cars show <vin>`, `cars rename <old> <new>` | every car with a VIN; one car's facts and sources; correct a mistyped VIN on the car, its specs and its offers |
 | `specs names`, `specs set (--vin V \| --vehicle ID) --source S [--url U] name=value...` | the specs that can be recorded; record facts, never over a stronger source |
 | `dash [--port N]` | start the dashboard |
@@ -74,7 +74,7 @@ The dashboard's Cars section lists every VIN found on an offer, plus any car you
 
 - A fact nobody recorded reads Unknown, never "no" or zero. A car inherits its model's facts unless the model says they vary from car to car.
 - The specs compared are the list in `carshop/data/specs.json`; add an entry there to compare one more.
-- A correction you make with Fix is saved as yours, and filling from a listing or sticker never overwrites it.
+- A value you save with Fix is yours, and filling from a listing or sticker never overwrites it. Emptying it removes the value (a car then takes its model's again), and it can be filled in again.
 - Favorite and Rule out only organize the list. They never change which offer is best.
 - A sold car's written price stays the price to beat. The offers, overview, car page, `status`, `context` and the cheatsheet say so, and visit mode says it in the window that "Show" opens.
 
