@@ -58,6 +58,7 @@ Sign, counter, your call or leave is decided here and unit tested; the page only
 - Every quoted line must be confirmed before `sign`, and a spoken price never signs.
 - A quote whose lines do not add up to its total counts as a total only: the buyer copies the lines from the dealer's paper until they reach it.
 - A price said out loud is saved as an `estimate`, and no estimate or advertised price is ever the written quote.
+- A quote saved from a new sheet is known by its note, and is described as adding up to its total rather than matching.
 - A new price on paper (`new_total`) is judged like a total only. The old quote stays the written one, and nothing is saved, until the copied lines reach the new total.
 - `word`, `why` and `line` never name or hint at the target or walk-away, since the salesperson can see the screen.
 

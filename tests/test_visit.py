@@ -281,6 +281,13 @@ class NewSheetTests(unittest.TestCase):
         rebate = {"category": "incentive", "label": "Rebate", "amount": 500}
         self.assertEqual(self.judge([rebate], 31360)["why"], "Copy every line of their new price: $31,360.")
 
+    def test_a_quote_copied_off_a_new_sheet_is_not_called_a_match(self):
+        sheet = {**QUOTE, "notes": f"14:00 {analysis.NEW_SHEET_NOTE}"}
+        result = judge(same(), offer=sheet, target=40000, pushed=True, beat=None)
+        self.assertEqual(result["code"], "sign")
+        self.assertNotIn("matches", f"{result['why']} {result['line']}")
+        self.assertNotIn("extras", result["line"])
+
     def test_a_line_not_ticked_again_blocks_the_save(self):
         rows = same(Tax=None)
         result = self.judge(rows, 31890 - 2075)

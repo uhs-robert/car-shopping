@@ -19,6 +19,8 @@ CITABLE_NONE = "none"  # estimates and advertised prices are never cited
 
 FOLLOW_UP_AFTER_DAYS = 3
 
+# The page writes this into the notes of a quote whose lines it copied off a new sheet at the desk.
+NEW_SHEET_NOTE = "on the buyer's order at the visit"
 # Quoted lines are rounded by dealers, so sums this close to the total count as adding up.
 ROUNDING_SLACK = 1.0
 
@@ -638,6 +640,8 @@ def visit_verdict(
             bad_rows.append(index)
     total = None if total is None else round(total, 2)
     unchecked = sum(r["amount"] is None for r in rows)
+    # Its lines came from the sheet itself, so they add up to a total but were never checked against a quote.
+    new_sheet = new_total is None and offer is not None and NEW_SHEET_NOTE in (offer.get("notes") or "")
     over_total = quote is None and every_line and written is not None and listed - written >= ROUNDING_SLACK
     if quote is not None:
         confirmed = [q for r, q in zip(rows, pairs, strict=True) if q and r["amount"] is not None]
@@ -656,6 +660,7 @@ def visit_verdict(
             "bad_rows": bad_rows,
             "unchecked": unchecked,
             "itemized": quote is not None,
+            "new_sheet": new_sheet,
             "unsettled": bool(bad_rows) or over_total,
             "adopted": adopted,
             "total": total,
@@ -744,6 +749,9 @@ def visit_verdict(
     if target is None or total > target + 0.005:
         compared = "There's no other price to compare." if beat is None else "It beats the other price."
         return verdict("your_call", "call", "YOUR CALL", f"{compared} Look at my limits.", words["think"])
+    if new_sheet:
+        why = "Every line adds up to their new total and the price is right."
+        return verdict("sign", "sign", "OK TO SIGN", why, words["sign_new_sheet"])
     why = "Every line matches and the price is right."
     return verdict("sign", "sign", "OK TO SIGN", why, words["sign"])
 

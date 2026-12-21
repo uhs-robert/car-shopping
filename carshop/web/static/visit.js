@@ -14,6 +14,12 @@ const STORE_KEY = `carshop_visit:${dealer_id}`;
 // Ticks from an earlier visit must not vouch for today's paper.
 const STORE_HOURS = 4;
 const VISIT_MINUTES = 90;
+// How long edits stay blocked while a new price is saved, so a hung connection cannot lock the page.
+const SAVE_TIMEOUT_MS = 10000;
+// The server words a quote copied off a new sheet differently, and knows it by this note.
+const NEW_SHEET_NOTE = "on the buyer's order at the visit";
+// A save replaces the lines on screen with the saved ones, so none of these may run during it.
+const EDITS = new Set(["same", "differ_save", "missing", "drop", "extra_save", "line_save", "lines_done", "fixed", "refuse", "pushed", "price_said", "price_written", "pick"]);
 
 const EXTRAS = { "Dealer prep": "fee", "Window etching": "add_on", "Paint protection": "add_on", "Nitrogen tires": "add_on", "Advertising fee": "fee", "Something else": "fee" };
 const COPIED_LINES = { "Sale price": "price", "Tax": "tax", "Doc fee": "fee", "Title and registration": "fee", "Rebate": "incentive", "Add-on": "add_on", "Other fee": "fee" };
@@ -48,9 +54,10 @@ function money(n) {
   return `${n < 0 ? "-" : ""}$${text}`;
 }
 const line_money = (category, amount) => money(category === "incentive" && amount ? -amount : amount);
-async function api(method, path, body) {
+async function api(method, path, body, signal) {
   const res = await fetch("/api" + path, {
     method,
+    signal,
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -263,7 +270,9 @@ function step_view() {
     const left = lines_left();
     const cards = rows_html() + tiles(tile("sheet", "Something extra on it?", "Fees or add-ons that aren't in the quote", "extra"), "one");
     const settled = !left && !v.stale && !v.unchecked && !["every_line", "too_high", "spoken", "spoken_no_beat"].includes(v.code);
-    const shown = settled ? signal("EVERY LINE MATCHES", `The total is ${money(v.total)}.`, words().matches, "sign") : v;
+    // Lines copied off a new sheet have no earlier quote to match, only its total.
+    const [word, why] = v.new_sheet ? ["EVERY LINE ADDS UP", `It adds up to their new total, ${money(v.total)}.`] : ["EVERY LINE MATCHES", `The total is ${money(v.total)}.`];
+    const shown = settled ? signal(word, why, words().matches, "sign") : v;
     return [shown, cards, left ? main_btn("next_line", `${left} left to check`) : main_btn("go", "Next: test drive", 2)];
   }
   if (saved.step === 2) {
@@ -536,12 +545,15 @@ function save_spoken(price) {
 }
 
 /* A new price on paper only says the total, so its lines are copied again. What was read off the
-   last sheet is filled in, apart from sale price and tax, which move with the price. */
+   last sheet is offered back to be ticked, apart from sale price and tax, which move with the price,
+   and anything the page objected to, which has to be added again on purpose. */
 function start_new_paper(price) {
   const q = quote();
+  const against_quote = !copying_lines();
+  const objected_to = (r) => r.category === "add_on" || (against_quote && (r.extra || (r.category === "incentive" ? r.amount < r.quoted : r.amount > r.quoted)));
   const carried = q.rows
-    .filter((r) => r.amount && r.category !== "price" && r.category !== "tax")
-    .map(({ category, label, amount }) => ({ category, label, amount, quoted: null, extra: true }));
+    .filter((r) => r.amount && r.category !== "price" && r.category !== "tax" && !objected_to(r))
+    .map(({ category, label, amount }) => ({ category, label, amount: null, quoted: amount, extra: false }));
   Object.assign(q, { new_total: price, rows: carried, own_quote: null, every_line: false, spoken: null, pushed: true, refused: false });
   forget_verdict();
   go(1);
@@ -549,29 +561,41 @@ function start_new_paper(price) {
   return save_once("Note", () => add_note(`New price on paper: ${money(price)}`));
 }
 
-/* `paper` is the state of the quote the price was entered against; the buyer may switch quotes
-   while the save is on its way. */
+/* The offer an earlier try already saved, when only its answer was lost. */
+function saved_already(fields) {
+  return brief.offers.find((o) => o.date === fields.date
+    && o.vehicle_id === fields.vehicle_id
+    && ["otd", "sale_price", "tax"].every((k) => Number(o[k]) === Number(fields[k]))
+    && ["fees", "add_ons", "incentives"].every((k) => o[k] === fields[k]));
+}
+
+/* `paper` is the state of the quote the price was entered against. */
 async function save_paper(paper, lines) {
   if (saving_paper.has(paper)) return;
   saving_paper.add(paper);
   const source_id = offer_id();
-  const source = offer();
   const id = encodeURIComponent(dealer_id);
+  const timeout = AbortSignal.timeout(SAVE_TIMEOUT_MS);
+  const fields = new_offer(offer(), paper.new_total, { ...lines, otd_kind: "itemized", notes: NEW_SHEET_NOTE });
   try {
-    const row = await api("POST", "/offers", new_offer(source, paper.new_total, { ...lines, otd_kind: "itemized", notes: "on the buyer's order at the visit" }));
-    brief = await api("GET", `/brief/${id}`);
+    brief = await api("GET", `/brief/${id}`, undefined, timeout);
+    let row = saved_already(fields);
+    if (!row) {
+      row = await api("POST", "/offers", fields, timeout);
+      brief = await api("GET", `/brief/${id}`, undefined, timeout);
+    }
     if (source_id) saved.quotes[source_id] = fresh_quote(brief.offers.find((o) => o.id === source_id));
     else delete saved.quotes.none;
     const fresh = fresh_quote(brief.offers.find((o) => o.id === row.id));
     // The buyer has just read every one of these lines off the paper.
     fresh.rows.forEach((r) => { r.amount = r.quoted; });
     saved.quotes[row.id] = { ...fresh, pushed: true };
-    if (offer_id() === source_id || offer_id() === row.id) saved.picked = row.id;
+    saved.picked = row.id;
     flash("Saved as their written quote");
     forget_verdict();
-  } catch (err) {
+  } catch {
     paper.every_line = false;
-    flash(`Price not saved: ${err.message}`);
+    flash(`Save not confirmed. Tap "That's every line" to try again.`);
   } finally {
     saving_paper.delete(paper);
   }
@@ -708,7 +732,9 @@ const ACTIONS = {
 
 document.addEventListener("click", (e) => {
   const button = e.target.closest("[data-a]");
-  if (button && !reload_if_old()) ACTIONS[button.dataset.a](button.dataset.v);
+  if (!button || reload_if_old()) return;
+  if (saving_paper.size && EDITS.has(button.dataset.a)) flash("Still saving. Try again in a moment.");
+  else ACTIONS[button.dataset.a](button.dataset.v);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;

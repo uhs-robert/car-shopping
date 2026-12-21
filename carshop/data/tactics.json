@@ -380,6 +380,7 @@
     "no_quote": "Please show me every line, with its price.",
     "think": "Give me a minute to think about it.",
     "sign": "This matches. I'm ready to sign this, with no extras.",
+    "sign_new_sheet": "This adds up to the new total. I'm ready to sign it.",
     "goodbye": "I appreciate it. Thanks for your time."
   },
   "visit_replies": [
