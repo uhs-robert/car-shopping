@@ -140,7 +140,8 @@ class Draft:
 
     @property
     def kind(self) -> str:
-        return {"phone_script": "phone_script", "web_form": "web_form"}.get(self.front.get("kind"), "email")
+        kind = self.front.get("kind")
+        return kind if kind in ("phone_script", "web_form") else "email"
 
     @property
     def is_phone_script(self) -> bool:

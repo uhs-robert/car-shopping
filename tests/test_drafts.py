@@ -204,6 +204,11 @@ class ChannelFolderTests(WorkspaceTestCase):
         with self.assertRaises(ValidationError):
             drafts.draft_args(self.ws, "round-1/website/03-x.md")
 
+    def test_list_value_for_kind_does_not_crash_the_listing(self):
+        self.write("round-1/10-x.md", "---\nkind: [phone_script]\nround: 1\nstatus: draft\n---\nHi\n")
+        (row,) = [r for r in drafts.list_drafts(self.ws) if r["path"] == "round-1/10-x.md"]
+        self.assertEqual(row["kind"], "email")
+
     def test_web_form_url_must_be_http_or_https(self):
         for bad in ("javascript:alert(1)", "ftp://x.example/f", "", "lakeside.example/quote"):
             with self.subTest(bad):
