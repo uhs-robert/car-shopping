@@ -361,7 +361,7 @@ class DraftAndExportTests(unittest.TestCase):
             self.assertEqual(brief["best_competing"]["otd"], 31890.0)
             self.assertEqual(len(brief["incentives"]), 6)
             text = export.render_brief_text(brief)
-            self.assertIn("walk away above $33,500.00", text)
+            self.assertIn("Leave above $33,500", text)
             self.assertNotIn("Riverbend", text)
 
 
