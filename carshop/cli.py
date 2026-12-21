@@ -135,6 +135,16 @@ def cmd_round(args) -> int:
     return 0
 
 
+def cmd_dash(args) -> int:
+    try:
+        from carshop.web import server
+    except ImportError:
+        raise WorkspaceError("the dashboard is not installed in this checkout") from None
+    ws = _workspace(args)
+    server.serve(ws, port=args.port)
+    return 0
+
+
 def cmd_export(args) -> int:
     ws = _workspace(args)
     out = args.out or str(ws.path / "export")
@@ -273,6 +283,10 @@ def build_parser() -> argparse.ArgumentParser:
     rs = p.add_subparsers(dest="round_command", required=True)
     rs.add_parser("advance", help="move to the next round")
     p.set_defaults(func=cmd_round)
+
+    p = sub.add_parser("dash", help="start the localhost dashboard")
+    p.add_argument("--port", type=int, default=8765)
+    p.set_defaults(func=cmd_dash)
 
     p = sub.add_parser("export", help="export data")
     es = p.add_subparsers(dest="export_command", required=True)
