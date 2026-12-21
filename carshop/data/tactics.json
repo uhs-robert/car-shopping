@@ -369,6 +369,7 @@
     "push_no_rival": "What's the lowest total you can put in writing?",
     "every_line": "Please show me every line, with its price.",
     "over_total": "This is more than your quote. Please fix it.",
+    "over_new_total": "These lines add up to more than your price. Please fix it.",
     "added_one": "{label} wasn't in your quote. Please take it off.",
     "mismatch": "This doesn't match your quote. Please fix these lines.",
     "add_ons": "I'm not paying for add-ons. Please take them off.",

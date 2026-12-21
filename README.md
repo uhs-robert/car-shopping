@@ -62,7 +62,7 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 
 `carshop dash` serves a plain HTML/JS dashboard on `127.0.0.1` (default port 8765): overview, offers, dealers with their incentive checklist, trade-ins, next actions, messages, drafts and settings, all editable with the same validation as the CLI. Two pages per dealer are for the visit itself:
 
-- **Visit mode** (`/visit/<dealer id>`) is the phone page for the desk. Five steps (arrive, check, drive, push, decide) each give one line to say and one main button, and "They said..." holds short answers. Every paperwork line starts unchecked, and it says OK TO SIGN only once each one is confirmed against the written quote. A price that was only spoken never replaces that quote. Your target and walk-away appear only in the window that "Show" opens.
+- **Visit mode** (`/visit/<dealer id>`) is the phone page for the desk. Five steps (arrive, check, drive, push, decide) each give one line to say and one main button, and "They said..." holds short answers. Every paperwork line starts unchecked, and it says OK TO SIGN only once each one is confirmed against the written quote. A price that was only spoken never replaces that quote, and a new price on paper replaces it only once you have copied its lines and they add up. Your target and walk-away appear only in the window that "Show" opens.
 - **Cheatsheet** (`/brief/<dealer id>`) prints the same steps and first answers on one US Letter page, with blanks for their numbers. Your limits are on the printed page only, below a fold line.
 
 ## Phone access

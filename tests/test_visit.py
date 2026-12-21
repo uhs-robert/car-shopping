@@ -100,6 +100,11 @@ class VerdictTests(unittest.TestCase):
         removed = judge(same(offer, **{"Nitrogen tires": 0}), offer=offer, target=40000, beat=None)
         self.assert_code(removed, "sign", "OK TO SIGN")
 
+    def test_lines_sharing_a_label_pair_by_amount_before_order(self):
+        offer = {**QUOTE, "fees": "Doc fee:100; Doc fee:200", "otd": "31795"}
+        result = judge(list(reversed(same(offer))), offer=offer, target=40000)
+        self.assert_code(result, "sign", "OK TO SIGN")
+
     def test_spoken_price_never_signs(self):
         result = judge(same(), spoken=31000, pushed=True, target=40000)
         self.assert_code(result, "spoken", "GET IT IN WRITING")
@@ -176,6 +181,11 @@ class TotalOnlyTests(unittest.TestCase):
         self.assertEqual(result["code"], "every_line")
         self.assertIn("listed so far", result["why"])
 
+    def test_over_the_total_is_unsettled_and_can_be_refused(self):
+        rows = [*self.copied(), extra("Dealer prep", 599)]
+        self.assertTrue(self.judge(rows, every_line=True)["unsettled"])
+        self.assertEqual(self.judge(rows, every_line=True, refused=True)["code"], "wont_fix")
+
     def test_over_the_total(self):
         result = self.judge([*self.copied(), extra("Dealer prep", 599)], every_line=True)
         self.assertEqual((result["code"], result["word"]), ("over_total", "DON'T SIGN"))
@@ -207,36 +217,75 @@ class TotalOnlyTests(unittest.TestCase):
             self.assertEqual((result["code"], result["word"]), ("no_quote", "GET IT IN WRITING"))
 
 
-class NewPriceTests(unittest.TestCase):
-    def test_checked_lines_are_carried_and_the_sale_price_takes_the_difference(self):
-        fields = analysis.lines_for_new_price(QUOTE, same(**{"Doc fee": 0}), 31490)
-        self.assertEqual(fields["sale_price"], "29605.00")
-        offer = {**fields, "otd": "31490"}
-        self.assertTrue(analysis.is_itemized(offer))
-        self.assertNotIn("Doc fee", fields["fees"])
+class NewSheetTests(unittest.TestCase):
+    """A new price on paper, judged through the server the way the phone drives it."""
 
-    def test_worse_lines_and_extras_are_not_carried(self):
-        rows = [extra("Dealer prep", 599), *same(**{"Doc fee": 185, "Rebate": 0})]
-        fields = analysis.lines_for_new_price(QUOTE, rows, 31500)
-        self.assertIn("Doc fee:85.00", fields["fees"])
-        self.assertNotIn("Dealer prep", fields["fees"])
-        self.assertEqual(fields["incentives"], "Rebate:500.00")
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ws = Workspace(Path(tmp.name) / "ws")
+        self.ws.init(sample=True)
+        fields = {k: v for k, v in QUOTE.items() if k != "id"}
+        self.ws.update_row("offers", "o1", fields)
+        self.ws.update_row("vehicles", "sportage", {"target_otd": "32000"})
 
-    def test_total_only_without_copied_lines_stays_total_only(self):
-        self.assertEqual(analysis.lines_for_new_price(TOTAL_ONLY, [], 31000), {})
-
-    def test_spoken_prices_are_never_the_written_quote(self):
-        spoken = {
-            "id": "o9",
-            "otd": "30000",
-            "otd_kind": "estimate",
-            "date": "2027-01-02",
-            "notes": f"14:00 {analysis.SPOKEN_NOTE}",
+    def judge(self, paperwork, new_total):
+        body = {
+            "offer_id": "o1",
+            "paperwork": [{**line, "extra": True} for line in paperwork],
+            "new_total": new_total,
+            "every_line": True,
+            "pushed": True,
         }
-        estimate = {**spoken, "id": "o8", "notes": "", "date": "2027-01-01"}
-        self.assertEqual(analysis.default_quote([estimate, spoken])["id"], "o8")
-        self.assertEqual(analysis.default_quote([{**QUOTE, "date": "2026-12-01"}, spoken])["id"], "q1")
-        self.assertFalse(analysis.is_written_quote(spoken))
+        response = server.dispatch(
+            self.ws, "POST", "/api/verdict/riverbend-kia", json.dumps(body).encode(), "application/json"
+        )
+        self.assertEqual(response.status, 200, response.body)
+        return json.loads(response.body)
+
+    def assert_signs_and_saves(self, paperwork, new_total):
+        result = self.judge(paperwork, new_total)
+        self.assertEqual(result["code"], "sign", result["why"])
+        self.assertEqual(result["total"], new_total)
+        self.assertEqual(result["limits"]["quote"], 31890, "the old quote stands until the save")
+        saved = {**result["new_offer"], "otd": f"{new_total}"}
+        self.assertTrue(analysis.is_itemized(saved), saved)
+        self.ws.add_row("offers", {**saved, "dealer_id": "riverbend-kia", "otd_kind": "itemized"})
+        return saved
+
+    def test_tax_falls_with_the_price(self):
+        sheet = same(**{"Sale price": 29420, "Tax": 2045})
+        saved = self.assert_signs_and_saves(sheet, 31360)
+        self.assertEqual((saved["sale_price"], saved["tax"]), ("29420.00", "2045.00"))
+
+    def test_a_discount_on_its_own_line(self):
+        discount = {"category": "incentive", "label": "Manager discount", "amount": 500}
+        saved = self.assert_signs_and_saves([*same(), discount], 31390)
+        self.assertEqual(saved["sale_price"], "29920.00")
+        self.assertIn("Manager discount:500.00", saved["incentives"])
+
+    def test_a_quote_with_two_price_rows(self):
+        rows = same(**{"Sale price": 28000})
+        rows.append({"category": "price", "label": "Sale price", "amount": 1000})
+        saved = self.assert_signs_and_saves(rows, 30970)
+        self.assertEqual(saved["sale_price"], "29000.00")
+
+    def test_lines_that_do_not_reach_the_total_save_and_sign_nothing(self):
+        for new_total, code in ((31360, "over_total"), (33000, "every_line")):
+            result = self.judge(same(), new_total)
+            self.assertEqual(result["code"], code, result["why"])
+            self.assertNotIn("new_offer", result)
+        self.assertTrue(self.judge(same(), 31360)["unsettled"])
+
+    def test_carried_discounts_alone_are_not_shown_as_a_running_total(self):
+        rebate = {"category": "incentive", "label": "Rebate", "amount": 500}
+        self.assertEqual(self.judge([rebate], 31360)["why"], "Copy every line of their new price: $31,360.")
+
+    def test_a_line_not_ticked_again_blocks_the_save(self):
+        rows = same(Tax=None)
+        result = self.judge(rows, 31890 - 2075)
+        self.assertEqual((result["code"], result["why"]), ("every_line", "1 line left to check."))
+        self.assertNotIn("new_offer", result)
 
 
 class VisitEndpointTests(unittest.TestCase):
@@ -252,19 +301,16 @@ class VisitEndpointTests(unittest.TestCase):
 
     def test_verdict_uses_the_workspace_prices(self):
         offer = next(o for o in self.ws.read_table("offers") if o["id"] == "o1")
-        status, result = self.call(
-            "/api/verdict/riverbend-kia", {"offer_id": "o1", "paperwork": same(offer), "new_price": "31000"}
-        )
+        status, result = self.call("/api/verdict/riverbend-kia", {"offer_id": "o1", "paperwork": same(offer)})
         self.assertEqual(status, 200)
         self.assertEqual(result["code"], "push")
         self.assertEqual(result["limits"]["target"], 31500)
         self.assertIsNone(result["limits"]["beat"])
-        self.assertEqual(result["new_offer"]["fees"], "Doc fee:85.00; Title and registration:310.00")
 
-    def test_a_spoken_price_cannot_be_checked_against(self):
-        fields = {"dealer_id": "riverbend-kia", "otd": "30000", "otd_kind": "estimate"}
-        row = self.ws.add_row("offers", {**fields, "notes": f"14:00 {analysis.SPOKEN_NOTE}"})
-        self.assertEqual(self.call("/api/verdict/riverbend-kia", {"offer_id": row["id"]})[0], 404)
+    def test_an_estimate_is_never_the_written_quote(self):
+        self.assertEqual(self.call("/api/verdict/summit-motors", {"offer_id": "o5"})[0], 404)
+        brief = export.visit_brief(self.ws, "summit-motors")
+        self.assertEqual((brief["quote_id"], brief["cheatsheet"]["quote"]), ("", "None yet"))
 
     def test_dealer_without_a_quote(self):
         status, result = self.call("/api/verdict/northgate-hyundai", {"offer_id": ""})

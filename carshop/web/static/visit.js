@@ -12,10 +12,8 @@ const limits_box = document.getElementById("limits");
 
 const STORE_KEY = `carshop_visit:${dealer_id}`;
 // Ticks from an earlier visit must not vouch for today's paper.
-const STORE_HOURS = 12;
+const STORE_HOURS = 4;
 const VISIT_MINUTES = 90;
-// The server tells a spoken price apart from a written quote by this note.
-const SPOKEN_NOTE = "spoken at the visit";
 
 const EXTRAS = { "Dealer prep": "fee", "Window etching": "add_on", "Paint protection": "add_on", "Nitrogen tires": "add_on", "Advertising fee": "fee", "Something else": "fee" };
 const COPIED_LINES = { "Sale price": "price", "Tax": "tax", "Doc fee": "fee", "Title and registration": "fee", "Rebate": "incentive", "Add-on": "add_on", "Other fee": "fee" };
@@ -37,6 +35,8 @@ let verdict_seq = 0;
 let sheet = null;
 let sheet_arg = null;
 let busy = false;
+// Quote states whose new price is being saved, so one paper is never recorded twice.
+const saving_paper = new Set();
 
 function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -77,7 +77,7 @@ function fresh_quote(o) {
 function reconcile(o, stored) {
   const fresh = fresh_quote(o);
   if (!stored || stored.total !== fresh.total) return fresh;
-  if (!o || !o.itemized) return stored;
+  if (stored.new_total || !o || !o.itemized) return stored;
   const before = stored.rows.filter((r) => !r.extra);
   for (const row of fresh.rows) {
     const at = before.findIndex((r) => r.category === row.category && r.label === row.label && r.quoted === row.quoted);
@@ -87,14 +87,28 @@ function reconcile(o, stored) {
 }
 
 const quote = () => (saved.quotes[offer_id() || "none"] ||= fresh_quote(offer()));
-const copying_lines = () => !(offer()?.itemized || quote().own_quote);
+// `new_total` is a new price on paper whose lines are still being copied; the old quote is not saved over yet.
+const copying_lines = () => !!quote().new_total || !(offer()?.itemized || quote().own_quote);
 const lines_left = () => quote().rows.filter((r) => !r.extra && r.amount === null).length;
-const is_bad = () => !!verdict?.bad_rows?.length;
+const is_unsettled = () => !!verdict?.unsettled;
+
+const is_old = (state) => Date.now() - state.saved_at > STORE_HOURS * 3600000;
+
+/* A tab can stay open overnight, so age is checked again whenever the page is used. */
+function reload_if_old() {
+  if (!saved.saved_at || !is_old(saved)) return false;
+  saved.saved_at = null;
+  location.reload();
+  return true;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) reload_if_old(); });
+window.addEventListener("pageshow", reload_if_old);
+setInterval(reload_if_old, 60000);
 
 function load_saved() {
   try {
     const stored = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (stored && Date.now() - stored.saved_at < STORE_HOURS * 3600000) saved = stored;
+    if (stored && !is_old(stored)) saved = stored;
   } catch {
     /* Without storage the visit still works; it only forgets on reload. */
   }
@@ -104,8 +118,9 @@ function load_saved() {
 }
 function store() {
   saved.leave_at ||= Date.now() + VISIT_MINUTES * 60000;
+  saved.saved_at = Date.now();
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify({ ...saved, saved_at: Date.now() }));
+    localStorage.setItem(STORE_KEY, JSON.stringify(saved));
   } catch {
     /* see load_saved */
   }
@@ -113,7 +128,7 @@ function store() {
 
 /* ---------- asking the server ---------- */
 
-function verdict_request(more) {
+function verdict_request() {
   const q = quote();
   return {
     offer_id: offer_id(),
@@ -123,12 +138,12 @@ function verdict_request(more) {
     spoken: q.spoken,
     pushed: q.pushed,
     refused: q.refused,
-    ...more,
+    new_total: q.new_total,
   };
 }
 
 function placeholder(word, why) {
-  return { code: "pending", stale: true, cls: "", word, why, line: words().read, push_line: verdict?.push_line || "", bad_rows: verdict?.bad_rows || [], limits: verdict?.limits || null };
+  return { code: "pending", stale: true, cls: "", word, why, line: words().read, push_line: verdict?.push_line || "", bad_rows: verdict?.bad_rows || [], unsettled: verdict?.unsettled, limits: verdict?.limits || null };
 }
 
 /* For a switch of quote, where nothing about the old answer still holds. */
@@ -150,11 +165,19 @@ async function refresh() {
     if (seq !== verdict_seq) return null;
     verdict = { ...placeholder("NOT CHECKED", `Don't sign yet. ${err.message}`), code: "error", cls: "counter", bad_rows: [] };
     render();
+    update_limits();
     return null;
   }
   if (seq !== verdict_seq) return null;
-  verdict = result;
   const q = quote();
+  if (result.new_offer) {
+    // Nothing is signed on lines that are not saved yet.
+    verdict = placeholder("SAVING", "");
+    render();
+    save_paper(q, result.new_offer);
+    return result;
+  }
+  verdict = result;
   if (result.adopted && !q.own_quote) {
     q.own_quote = result.adopted;
     q.rows = result.adopted.map((l) => ({ ...l, quoted: l.amount, extra: false }));
@@ -162,6 +185,7 @@ async function refresh() {
     store();
   }
   render();
+  update_limits();
   return result;
 }
 
@@ -191,8 +215,7 @@ const tiles = (inner, cls = "") => `<div class="tiles ${cls}">${inner}</div>`;
 const main_btn = (action, text, arg = "") => btn(action, esc(text), "primary", arg);
 const signal = (word, why, line, cls = "") => ({ cls, word, why, line });
 
-function rows_html() {
-  const rows = quote().rows.map((l, i) => {
+function row_html(l, i) {
     const bad = verdict?.bad_rows?.includes(i);
     if (l.extra) return `<div class="row"><div class="n">${esc(l.label)}<b>${esc(line_money(l.category, l.amount))}</b></div><span class="soft">Not in quote</span>${btn("drop", "Undo", "off", i)}</div>`;
     const same = l.amount === l.quoted;
@@ -201,24 +224,27 @@ function rows_html() {
       ? `<s>${esc(line_money(l.category, l.quoted))}</s> ${esc(line_money(l.category, l.amount))}`
       : esc(line_money(l.category, l.quoted));
     return `<div class="row ${l.amount === null ? "todo" : ""}"><div class="n">${esc(l.label)}<b>${shown}</b></div>${btn("same", "Same", same ? (bad ? "off" : "on") : "", i)}${btn("sheet", "Different", differs ? "off" : "", `differ:${i}`)}</div>`;
-  });
-  return `<div class="rows">${rows.join("")}</div>`;
 }
 
+const rows_html = () => `<div class="rows">${quote().rows.map(row_html).join("")}</div>`;
+
 function copied_html() {
-  const rows = quote().rows.map((l, i) => `<div class="row two_col"><div class="n">${esc(l.label)}<b>${esc(line_money(l.category, l.amount))}</b></div>${btn("drop", "Remove", "", i)}</div>`).join("");
+  // A line without an amount was copied from a sheet they have since replaced, and is read again.
+  const rows = quote().rows.map((l, i) => (l.amount === null ? row_html(l, i) : `<div class="row two_col"><div class="n">${esc(l.label)}<b>${esc(line_money(l.category, l.amount))}</b></div>${btn("drop", "Remove", "", i)}</div>`)).join("");
   const done = rows ? tile("lines_done", "That's every line", "Compare with their total") : card("Nothing to compare yet", "Copy each line from their paperwork");
   return `${rows ? `<div class="rows">${rows}</div>` : ""}${tiles(done, "one")}`;
 }
 
 const written_date = (iso) => (iso ? new Date(`${iso}T12:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "No date");
+const refuse_tile = () => tile("refuse", "They won't fix it", "Time to leave");
+
 const vin_card = () => card("Same car?", offer()?.vin ? `VIN ends in ${offer().vin.slice(-6)}` : "Ask for the VIN");
 
 /* Each step returns its signal, its cards and its one main button. */
 function step_view() {
   const v = verdict;
   const q = quote();
-  const unsettled = is_bad() ? `${v.why} Not settled yet.` : "";
+  const unsettled = is_unsettled() ? `${v.why} Not settled yet.` : "";
   if (saved.step === 0) {
     const o = offer();
     const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}`;
@@ -229,11 +255,14 @@ function step_view() {
     ];
   }
   if (saved.step === 1) {
-    if (copying_lines()) return [v, copied_html(), main_btn("sheet", "Add a line", "line")];
-    if (is_bad()) return [v, tiles(tile("refuse", "They won't fix it", "Time to leave") + tile("sheet", "Something else extra", "Add another charge", "extra")) + rows_html(), main_btn("fixed", "They fixed it")];
+    if (copying_lines()) {
+      if (!is_unsettled()) return [v, copied_html(), main_btn("sheet", "Add a line", "line")];
+      return [v, tiles(refuse_tile() + tile("sheet", "Add a line", "One more from their sheet", "line")) + copied_html(), main_btn("fixed", "They fixed it")];
+    }
+    if (is_unsettled()) return [v, tiles(refuse_tile() + tile("sheet", "Something else extra", "Add another charge", "extra")) + rows_html(), main_btn("fixed", "They fixed it")];
     const left = lines_left();
     const cards = rows_html() + tiles(tile("sheet", "Something extra on it?", "Fees or add-ons that aren't in the quote", "extra"), "one");
-    const settled = !left && !v.stale && !["too_high", "spoken", "spoken_no_beat"].includes(v.code);
+    const settled = !left && !v.stale && !v.unchecked && !["every_line", "too_high", "spoken", "spoken_no_beat"].includes(v.code);
     const shown = settled ? signal("EVERY LINE MATCHES", `The total is ${money(v.total)}.`, words().matches, "sign") : v;
     return [shown, cards, left ? main_btn("next_line", `${left} left to check`) : main_btn("go", "Next: test drive", 2)];
   }
@@ -245,7 +274,7 @@ function step_view() {
     ];
   }
   if (saved.step === 3) {
-    if (is_bad()) return [v, "", main_btn("go", "Back to the paperwork", 1)];
+    if (is_unsettled()) return [v, "", main_btn("go", "Back to the paperwork", 1)];
     const not_asked = brief.incentives.filter((i) => !i.asked && !i.offered).length;
     return [
       signal("PUSH ONCE", "Say it, then stay quiet.", v.push_line, "counter"),
@@ -256,7 +285,7 @@ function step_view() {
   const leave = tile("sheet", "Leave", "What to say", "leave");
   const extras = tile("sheet", "They added extras", "Add the charge", "extra");
   if (v.cls === "leave") {
-    const other = is_bad() ? tile("fixed", "They fixed it", "Check the lines again") : card("Nothing is signed", "You can go");
+    const other = is_unsettled() ? tile("fixed", "They fixed it", "Check the lines again") : card("Nothing is signed", "You can go");
     return [v, tiles(tile("sheet", "They gave a new price", "Before you go", "price") + other), main_btn("finish", "I left", "Left without signing")];
   }
   if (v.cls === "sign") return [v, tiles(extras + leave), main_btn("finish", "I signed", "Signed")];
@@ -276,9 +305,9 @@ function render() {
   const [s, cards, main] = step_view();
   const known = verdict.limits;
   const written = offer()?.quote_total ?? null;
-  const on_paper = known && known.quote !== null && verdict.total !== null && verdict.total !== known.quote;
+  const on_paper = quote().new_total || (known && known.quote !== null && verdict.total !== null && verdict.total !== known.quote);
   const price_label = on_paper ? "On their paper" : "Their quote";
-  const price = on_paper ? verdict.total : written;
+  const price = quote().new_total || (on_paper ? verdict.total : written);
   const beat = known ? known.beat : (brief.best_competing?.otd ?? null);
   app.innerHTML = `<header class="top"><span>Leave by <b>${esc(leave_by())}</b></span>${btn("sheet", "More", "", "more")}</header>
     <div class="nums">
@@ -340,7 +369,7 @@ const SHEETS = {
   line: () => panel("Add a line", `${chips(Object.keys(COPIED_LINES))}<label>How much?${amount_field()}</label>${btn("line_save", "Add it", "primary")}`),
   differ: () => {
     const l = quote().rows[sheet_arg];
-    return panel(`${l.label} on their paperwork`, `<p class="soft">Your quote says ${esc(line_money(l.category, l.quoted))}</p>${amount_field('aria-label="Amount on their paperwork"')}${btn("differ_save", "Save", "primary")}${btn("missing", "It's not on there at all")}`);
+    return panel(`${l.label} on their paperwork`, `<p class="soft">${copying_lines() ? "Their last sheet said" : "Your quote says"} ${esc(line_money(l.category, l.quoted))}</p>${amount_field('aria-label="Amount on their paperwork"')}${btn("differ_save", "Save", "primary")}${btn("missing", "It's not on there at all")}`);
   },
   price: () => panel("Their new price", `<label>Out-the-door total${amount_field(`value="${esc(quote().spoken ?? "")}"`)}</label><p class="soft">Is it on paper?</p>${btn("price_said", "No, they only said it")}${btn("price_written", "Yes, it's on the buyer's order")}`),
   note: () => panel("Notes", `<textarea id="note" rows="3" placeholder="What they said, who said it" aria-label="Note"></textarea>${btn("note_save", "Save note", "primary")}
@@ -370,21 +399,30 @@ const close_sheet = () => show_sheet(null);
 
 /* ---------- limits window ---------- */
 
-function show_limits() {
-  const known = verdict?.limits;
-  if (!known) return;
-  const { latest, latest_kind, quote: written, target, beat, walk_away } = known;
+/* While the server has not answered, the latest price on hand may be the one before. */
+function render_limits() {
+  const { latest_kind, quote: written, target, beat, walk_away } = verdict.limits;
+  const latest = verdict.stale ? null : verdict.limits.latest;
+  const unknown = verdict.code === "error" ? "not checked" : "checking";
   const gap = (limit, under, over) => (latest === null || limit === null ? "" : latest <= limit ? `${money(limit - latest)} ${under}` : `${money(latest - limit)} ${over}`);
   const how = { spoken: "only spoken", paperwork: "on their paperwork", quoted: "same as the quote" }[latest_kind];
-  const row = (label, sub, value, cls = "") => `<div class="limit ${cls}"><div><b>${label}</b><span>${esc(sub)}</span></div><strong>${esc(value === null ? "None" : money(value))}</strong></div>`;
+  const change = latest === null || written === null ? "" : latest === written ? "in writing" : latest < written ? `${money(written - latest)} lower now` : `${money(latest - written)} higher now`;
+  const row = (label, sub, value, cls = "", missing = "None") => `<div class="limit ${cls}"><div><b>${label}</b><span>${esc(sub)}</span></div><strong>${esc(value === null ? missing : money(value))}</strong></div>`;
   limits_box.innerHTML = `<div class="limits_body"><h2>My limits</h2>
-    ${row("Their latest price", latest === null ? "nothing yet" : how, latest, "latest")}
+    ${row("Their latest price", verdict.stale ? unknown : latest === null ? "nothing yet" : how, latest, "latest", verdict.stale ? "..." : "None")}
     ${row("My target", target === null ? "not set" : gap(target, "under it", "over it"), target)}
     ${row("Price to beat", beat === null ? "no other written price" : gap(beat, "under it", "over it"), beat)}
     ${row("Leave above", walk_away === null ? "not set" : gap(walk_away, "of room left", "too high"), walk_away)}
-    ${row("Their quote", written === null ? "nothing in writing" : latest === written ? "in writing" : latest < written ? `${money(written - latest)} lower now` : `${money(latest - written)} higher now`, written)}
+    ${row("Their quote", written === null ? "nothing in writing" : change, written)}
     <button type="button" class="primary" data-a="hide_limits">Hide</button></div>`;
+}
+function show_limits() {
+  if (!verdict?.limits) return;
+  render_limits();
   limits_box.showModal();
+}
+function update_limits() {
+  if (limits_box.open && verdict?.limits) render_limits();
 }
 limits_box.addEventListener("click", (e) => {
   // A tap on the backdrop lands on the dialog element itself.
@@ -465,9 +503,8 @@ async function add_note(text) {
   brief.messages.push(row);
 }
 
-function new_offer(price, more) {
+function new_offer(o, price, more) {
   const at = stamp();
-  const o = offer();
   return {
     dealer_id,
     vehicle_id: o?.vehicle_id || brief.vehicles[0]?.id || "",
@@ -493,25 +530,52 @@ function save_spoken(price) {
     close_sheet();
     changed();
     scrollTo(0, 0);
-    await api("POST", "/offers", new_offer(price, { otd_kind: "estimate", notes: SPOKEN_NOTE }));
+    await api("POST", "/offers", new_offer(offer(), price, { otd_kind: "estimate", notes: "spoken at the visit" }));
     flash("Saved as spoken");
   });
 }
 
-function save_written(price) {
-  return save_once("Price", async () => {
-    const id = encodeURIComponent(dealer_id);
-    const { new_offer: lines } = await api("POST", `/verdict/${id}`, verdict_request({ new_price: price }));
-    const row = await api("POST", "/offers", new_offer(price, { ...lines, otd_kind: "itemized", notes: "on the buyer's order at the visit" }));
+/* A new price on paper only says the total, so its lines are copied again. What was read off the
+   last sheet is filled in, apart from sale price and tax, which move with the price. */
+function start_new_paper(price) {
+  const q = quote();
+  const carried = q.rows
+    .filter((r) => r.amount && r.category !== "price" && r.category !== "tax")
+    .map(({ category, label, amount }) => ({ category, label, amount, quoted: null, extra: true }));
+  Object.assign(q, { new_total: price, rows: carried, own_quote: null, every_line: false, spoken: null, pushed: true, refused: false });
+  forget_verdict();
+  go(1);
+  changed();
+  return save_once("Note", () => add_note(`New price on paper: ${money(price)}`));
+}
+
+/* `paper` is the state of the quote the price was entered against; the buyer may switch quotes
+   while the save is on its way. */
+async function save_paper(paper, lines) {
+  if (saving_paper.has(paper)) return;
+  saving_paper.add(paper);
+  const source_id = offer_id();
+  const source = offer();
+  const id = encodeURIComponent(dealer_id);
+  try {
+    const row = await api("POST", "/offers", new_offer(source, paper.new_total, { ...lines, otd_kind: "itemized", notes: "on the buyer's order at the visit" }));
     brief = await api("GET", `/brief/${id}`);
-    saved.picked = row.id;
-    saved.quotes[row.id] = { ...fresh_quote(offer()), pushed: true };
-    close_sheet();
-    flash("Saved. Check the lines again");
+    if (source_id) saved.quotes[source_id] = fresh_quote(brief.offers.find((o) => o.id === source_id));
+    else delete saved.quotes.none;
+    const fresh = fresh_quote(brief.offers.find((o) => o.id === row.id));
+    // The buyer has just read every one of these lines off the paper.
+    fresh.rows.forEach((r) => { r.amount = r.quoted; });
+    saved.quotes[row.id] = { ...fresh, pushed: true };
+    if (offer_id() === source_id || offer_id() === row.id) saved.picked = row.id;
+    flash("Saved as their written quote");
     forget_verdict();
-    go(1);
-    changed();
-  });
+  } catch (err) {
+    paper.every_line = false;
+    flash(`Price not saved: ${err.message}`);
+  } finally {
+    saving_paper.delete(paper);
+  }
+  changed();
 }
 
 const ACTIONS = {
@@ -557,24 +621,26 @@ const ACTIONS = {
     add_row(COPIED_LINES[name], name, n);
   },
   async lines_done() {
-    quote().every_line = true;
+    const q = quote();
+    q.every_line = true;
     const result = await changed();
     if (result?.code !== "every_line") return;
-    const q = quote();
     q.every_line = false;
+    store();
     const listed = q.rows.reduce((t, l) => t + (l.category === "incentive" ? -l.amount : l.amount), 0);
-    flash(`${money(Math.round((q.total - listed) * 100) / 100)} is still missing`);
+    flash(result.unchecked ? result.why : `${money(Math.round(((q.new_total || q.total) - listed) * 100) / 100)} is still missing`);
   },
+  /* They hand over a new sheet, so nothing read off the old one still counts. */
   fixed() {
-    // The rows to clear are only known once the server has judged the rows as they are now.
+    // The rows to remove are only known once the server has judged the rows as they are now.
     if (verdict.stale) return;
     const q = quote();
-    const bad = verdict.bad_rows;
     if (copying_lines()) {
-      q.rows = q.rows.filter((_, i) => !bad.includes(i));
+      q.rows = q.rows
+        .filter((_, i) => !verdict.bad_rows.includes(i))
+        .map((r) => ({ ...r, quoted: r.amount ?? r.quoted, amount: null, extra: false }));
     } else {
-      bad.forEach((i) => { q.rows[i].amount = null; });
-      q.rows = q.rows.filter((r) => !r.extra);
+      q.rows = q.rows.filter((r) => !r.extra).map((r) => ({ ...r, amount: null }));
     }
     Object.assign(q, { every_line: false, refused: false });
     go(1);
@@ -597,7 +663,7 @@ const ACTIONS = {
   },
   price_written() {
     const n = typed_amount();
-    if (n !== null) save_written(n);
+    if (n !== null) start_new_paper(n);
   },
   log: (i) => save_once("Note", async () => {
     await add_note(`They said: "${brief.visit_replies[i].they}"`);
@@ -631,6 +697,8 @@ const ACTIONS = {
   }),
   pick(id) {
     saved.picked = id;
+    // Picking a quote by hand drops a new price that was never completed against it.
+    if (saved.quotes[id]?.new_total) delete saved.quotes[id];
     saved.quotes[id] = reconcile(offer(), saved.quotes[id]);
     forget_verdict();
     go(1);
@@ -640,7 +708,7 @@ const ACTIONS = {
 
 document.addEventListener("click", (e) => {
   const button = e.target.closest("[data-a]");
-  if (button) ACTIONS[button.dataset.a](button.dataset.v);
+  if (button && !reload_if_old()) ACTIONS[button.dataset.a](button.dataset.v);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
