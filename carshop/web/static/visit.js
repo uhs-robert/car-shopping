@@ -1,45 +1,53 @@
-/* Visit mode for one dealer. All price math happens in the core; the browser only displays it. */
+/* Visit mode for one dealer. The server decides sign, counter, your call or leave; this page holds
+   what was confirmed on the dealer's paper and shows the answer.
+
+   The salesperson can see the screen: target and walk-away are put in the DOM only while the limits
+   window is open. */
 "use strict";
 
 const dealer_id = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop() || "");
-const root = document.getElementById("visit_root");
-const CATEGORIES = [["fee", "Fee"], ["add_on", "Add-on"], ["price", "Sale price"], ["tax", "Tax"], ["incentive", "Discount / incentive"]];
-const KIND_TEXT = {
-  new_fee: "New fee not in your written quote",
-  new_add_on: "Add-on not in your written quote",
-  new_line: "New line not in your written quote",
-  price_change: "Price changed from your written quote",
-  changed: "Amount changed from your written quote",
-  removed: "In your written quote but not on their paperwork",
+const app = document.getElementById("app");
+const sheet_root = document.getElementById("sheet");
+const limits_box = document.getElementById("limits");
+
+const STORE_KEY = `carshop_visit:${dealer_id}`;
+// Ticks from an earlier visit must not vouch for today's paper.
+const STORE_HOURS = 12;
+const VISIT_MINUTES = 90;
+// The server tells a spoken price apart from a written quote by this note.
+const SPOKEN_NOTE = "spoken at the visit";
+
+const EXTRAS = { "Dealer prep": "fee", "Window etching": "add_on", "Paint protection": "add_on", "Nitrogen tires": "add_on", "Advertising fee": "fee", "Something else": "fee" };
+const COPIED_LINES = { "Sale price": "price", "Tax": "tax", "Doc fee": "fee", "Title and registration": "fee", "Rebate": "incentive", "Add-on": "add_on", "Other fee": "fee" };
+const INCENTIVE_WORDS = {
+  loyalty: "Current owner of this brand",
+  conquest: "Switching from another brand",
+  military: "Military",
+  first_responder: "First responder",
+  graduate: "Recent graduate",
+  finance_rebates: "Rebate for using their loan",
 };
 
 let brief = null;
-let state = null;
-let tactics = null;
-let offer_id = "";
-let lines = [];
-let check = null;
-let check_error = "";
-let check_pending = false;
-let check_timer = null;
-let check_seq = 0;
+let round = 4;
+let current_vehicle = "";
+let saved = { picked: null, step: 0, leave_at: null, quotes: {} };
+let verdict = null;
+let verdict_seq = 0;
+let sheet = null;
+let sheet_arg = null;
+let busy = false;
 
 function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
-const INCENTIVE_WORDS = { loyalty: "Offer for current owners of the brand", conquest: "Offer for switching from another brand" };
-function incentive_label(name) {
-  return INCENTIVE_WORDS[name] || name.replace(/_/g, " ");
+function money(n) {
+  if (n === null || n === undefined) return "";
+  const cents = Math.abs(n % 1) > 0.004 ? 2 : 0;
+  const text = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: cents, maximumFractionDigits: cents });
+  return `${n < 0 ? "-" : ""}$${text}`;
 }
-function money(v) {
-  const n = Number(v);
-  if (v === null || v === undefined || v === "" || Number.isNaN(n)) return "n/a";
-  return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
-}
-function num(v) {
-  const n = Number(String(v ?? "").replace(/[$,\s]/g, ""));
-  return v === null || v === undefined || String(v).trim() === "" || Number.isNaN(n) ? null : n;
-}
+const line_money = (category, amount) => money(category === "incentive" && amount ? -amount : amount);
 async function api(method, path, body) {
   const res = await fetch("/api" + path, {
     method,
@@ -51,371 +59,607 @@ async function api(method, path, body) {
   return data;
 }
 
-/* ---------- written quote -> editable paperwork rows ---------- */
+/* ---------- the quote and what was confirmed against it ---------- */
 
-function parse_list(text, category) {
-  return String(text || "").split(";").map((s) => s.trim()).filter(Boolean).map((item) => {
-    const cut = item.lastIndexOf(":");
-    return { category, label: item.slice(0, cut).trim(), amount: item.slice(cut + 1).trim(), on: true, quoted: true };
-  });
+const written_quotes = () => brief.offers.filter((o) => o.is_written_quote);
+function offer_id() {
+  return written_quotes().some((o) => o.id === saved.picked) ? saved.picked : brief.quote_id;
 }
-function lines_from_offer(offer) {
-  const out = [];
-  if (num(offer.sale_price) !== null) out.push({ category: "price", label: "Sale price", amount: String(num(offer.sale_price)), on: true, quoted: true });
-  if (num(offer.tax) !== null) out.push({ category: "tax", label: "Tax", amount: String(num(offer.tax)), on: true, quoted: true });
-  return out.concat(parse_list(offer.fees, "fee"), parse_list(offer.add_ons, "add_on"), parse_list(offer.incentives, "incentive"));
-}
+const offer = () => brief.offers.find((o) => o.id === offer_id()) || null;
+const words = () => brief.visit_lines;
 
-function current_offer() {
-  return brief.offers.find((o) => o.id === offer_id) || null;
-}
-function current_vehicle() {
-  const offer = current_offer();
-  return brief.vehicles.find((v) => offer && v.id === offer.vehicle_id) || brief.vehicles[0] || null;
-}
-function current_round() {
-  return state?.round?.current || 1;
+function fresh_quote(o) {
+  const rows = o && o.itemized ? o.lines.map((l) => ({ category: l.category, label: l.label, quoted: l.amount, amount: null, extra: false })) : [];
+  return { total: o ? o.quote_total : null, rows, own_quote: null, every_line: false, spoken: null, pushed: false, refused: false };
 }
 
-/* ---------- line-item check ---------- */
-
-function schedule_check() {
-  clearTimeout(check_timer);
-  // Until the new result arrives, the old one must not keep showing OK TO SIGN.
-  check = null;
-  check_pending = lines.length > 0;
-  render_signal();
-  check_timer = setTimeout(run_check, 250);
-}
-async function run_check() {
-  const offer = current_offer();
-  if (!offer) return;
-  if (!lines.length) {
-    check_seq += 1;
-    check = null;
-    check_pending = false;
-    check_error = "";
-    render_check_result();
-    render_signal();
-    return;
+/* Stored ticks count only for lines the quote still has at the same amount. */
+function reconcile(o, stored) {
+  const fresh = fresh_quote(o);
+  if (!stored || stored.total !== fresh.total) return fresh;
+  if (!o || !o.itemized) return stored;
+  const before = stored.rows.filter((r) => !r.extra);
+  for (const row of fresh.rows) {
+    const at = before.findIndex((r) => r.category === row.category && r.label === row.label && r.quoted === row.quoted);
+    if (at >= 0) row.amount = before.splice(at, 1)[0].amount;
   }
-  const enabled = lines.filter((l) => l.on);
-  const unreadable = enabled.find((l) => !l.label.trim() || num(l.amount) === null);
-  if (unreadable) {
-    check_seq += 1;
-    check = null;
-    check_pending = false;
-    check_error = `Enter a number for "${unreadable.label.trim() || "unnamed line"}" or untick it.`;
-    render_check_result();
-    render_signal();
-    return;
-  }
-  const paperwork = enabled
-    .map((l) => ({ category: l.category, label: l.label.trim(), amount: num(l.amount) }));
-  const seq = ++check_seq;
+  return { ...stored, own_quote: null, rows: [...stored.rows.filter((r) => r.extra), ...fresh.rows] };
+}
+
+const quote = () => (saved.quotes[offer_id() || "none"] ||= fresh_quote(offer()));
+const copying_lines = () => !(offer()?.itemized || quote().own_quote);
+const lines_left = () => quote().rows.filter((r) => !r.extra && r.amount === null).length;
+const is_bad = () => !!verdict?.bad_rows?.length;
+
+function load_saved() {
   try {
-    const result = await api("POST", `/line-items/${encodeURIComponent(offer.id)}`, { paperwork });
-    if (seq !== check_seq) return;
-    check = result;
-    check_error = "";
+    const stored = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (stored && Date.now() - stored.saved_at < STORE_HOURS * 3600000) saved = stored;
+  } catch {
+    /* Without storage the visit still works; it only forgets on reload. */
+  }
+  const o = offer();
+  const id = offer_id() || "none";
+  saved.quotes[id] = reconcile(o, saved.quotes[id]);
+}
+function store() {
+  saved.leave_at ||= Date.now() + VISIT_MINUTES * 60000;
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ ...saved, saved_at: Date.now() }));
+  } catch {
+    /* see load_saved */
+  }
+}
+
+/* ---------- asking the server ---------- */
+
+function verdict_request(more) {
+  const q = quote();
+  return {
+    offer_id: offer_id(),
+    paperwork: q.rows.map(({ category, label, amount, extra }) => ({ category, label, amount, extra })),
+    own_quote: q.own_quote,
+    every_line: q.every_line,
+    spoken: q.spoken,
+    pushed: q.pushed,
+    refused: q.refused,
+    ...more,
+  };
+}
+
+function placeholder(word, why) {
+  return { code: "pending", stale: true, cls: "", word, why, line: words().read, push_line: verdict?.push_line || "", bad_rows: verdict?.bad_rows || [], limits: verdict?.limits || null };
+}
+
+/* For a switch of quote, where nothing about the old answer still holds. */
+function forget_verdict() {
+  verdict = null;
+  verdict = placeholder("CHECKING", "");
+}
+
+async function refresh() {
+  const seq = ++verdict_seq;
+  // An old answer that allows signing must not stay up while the new one is on its way.
+  if (verdict && (verdict.cls === "sign" || verdict.cls === "call")) verdict = placeholder("CHECKING", "");
+  if (verdict) verdict.stale = true;
+  render();
+  let result;
+  try {
+    result = await api("POST", `/verdict/${encodeURIComponent(dealer_id)}`, verdict_request());
   } catch (err) {
-    if (seq !== check_seq) return;
-    check = null;
-    check_error = err.message;
+    if (seq !== verdict_seq) return null;
+    verdict = { ...placeholder("NOT CHECKED", `Don't sign yet. ${err.message}`), code: "error", cls: "counter", bad_rows: [] };
+    render();
+    return null;
   }
-  check_pending = false;
-  render_check_result();
-  render_signal();
+  if (seq !== verdict_seq) return null;
+  verdict = result;
+  const q = quote();
+  if (result.adopted && !q.own_quote) {
+    q.own_quote = result.adopted;
+    q.rows = result.adopted.map((l) => ({ ...l, quoted: l.amount, extra: false }));
+    q.every_line = false;
+    store();
+  }
+  render();
+  return result;
 }
 
-function render_check_result() {
-  const box = document.getElementById("check_result");
-  if (!box) return;
-  if (check_error) {
-    box.innerHTML = `<div class="errors">${esc(check_error)}</div>`;
-    return;
-  }
-  if (!check) {
-    box.innerHTML = "";
-    return;
-  }
-  const flags = check.flags.map((f) => {
-    const was = f.quoted === null ? "" : ` (quote ${money(f.quoted)})`;
-    const now = f.paperwork === null ? "" : ` now ${money(f.paperwork)}`;
-    return `<li class="${f.kind === "removed" ? "ok" : "bad"}"><b>${esc(KIND_TEXT[f.kind] || f.kind)}:</b> ${esc(f.label)}${esc(now)}${esc(was)}</li>`;
+function changed() {
+  store();
+  return refresh();
+}
+
+/* ---------- page ---------- */
+
+const ICON = (paths) => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const STEPS = [
+  ["Arrive", ICON('<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>')],
+  ["Check", ICON('<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M8.8 13.2l2.3 2.3 4.3-4.8"/>')],
+  ["Drive", ICON('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.3 10.5c5-1.6 12.4-1.6 17.4 0M12 14.2V21"/>')],
+  ["Push", ICON('<path d="M8 4v15M3.5 14.5 8 19l4.5-4.5"/><path d="M20.5 8.2c-.6-1-1.6-1.4-2.7-1.4-1.5 0-2.6.7-2.6 1.9 0 2.7 5.5 1.3 5.5 4.2 0 1.3-1.2 2.1-2.8 2.1-1.4 0-2.5-.6-3-1.7M17.9 5v1.8M17.9 15v1.8"/>')],
+  ["Decide", ICON('<path d="M12 21v-7M12 14 5.5 7.5M12 14l6.5-6.5M5 12V7h5M19 12V7h-5"/>')],
+];
+const BUBBLE = ICON('<path d="M4 5h16v11h-9l-4.5 4v-4H4z"/>');
+
+const btn = (action, inner, cls = "", arg = "") => `<button type="button" data-a="${action}" data-v="${esc(arg)}" class="${cls}">${inner}</button>`;
+const link = (href, text) => `<a class="button" href="${esc(href)}">${text}</a>`;
+const say = (text, cls = "", label = "Say") => `<div class="say ${cls}"><small>${label}</small><p>${esc(text)}</p></div>`;
+const tile = (action, title, sub, arg = "") => btn(action, `<b>${esc(title)}</b><span>${esc(sub)}</span>`, "tile", arg);
+const card = (title, sub) => `<div class="tile"><b>${esc(title)}</b><span>${esc(sub)}</span></div>`;
+const tiles = (inner, cls = "") => `<div class="tiles ${cls}">${inner}</div>`;
+const main_btn = (action, text, arg = "") => btn(action, esc(text), "primary", arg);
+const signal = (word, why, line, cls = "") => ({ cls, word, why, line });
+
+function rows_html() {
+  const rows = quote().rows.map((l, i) => {
+    const bad = verdict?.bad_rows?.includes(i);
+    if (l.extra) return `<div class="row"><div class="n">${esc(l.label)}<b>${esc(line_money(l.category, l.amount))}</b></div><span class="soft">Not in quote</span>${btn("drop", "Undo", "off", i)}</div>`;
+    const same = l.amount === l.quoted;
+    const differs = l.amount !== null && !same;
+    const shown = differs
+      ? `<s>${esc(line_money(l.category, l.quoted))}</s> ${esc(line_money(l.category, l.amount))}`
+      : esc(line_money(l.category, l.quoted));
+    return `<div class="row ${l.amount === null ? "todo" : ""}"><div class="n">${esc(l.label)}<b>${shown}</b></div>${btn("same", "Same", same ? (bad ? "off" : "on") : "", i)}${btn("sheet", "Different", differs ? "off" : "", `differ:${i}`)}</div>`;
   });
-  const change = check.otd_change;
-  box.innerHTML = `<div class="numbers">
-      <div><span class="label">OTD on their paperwork</span><span class="value">${money(check.paperwork_otd)}</span></div>
-      <div><span class="label">OTD in your written quote</span><span class="value">${money(check.quote_otd)}</span></div>
-      <div><span class="label">Change</span><span class="value">${change > 0 ? "+" : ""}${money(change)}</span></div>
-      <div><span class="label">Discount vs MSRP</span><span class="value">${check.discount === null ? "n/a" : money(check.discount)}${check.discount_pct === null ? "" : ` (${check.discount_pct}%)`}</span></div>
-    </div>
-    <ul class="flags">${check.matches_quote ? '<li class="ok"><b>Matches your written quote.</b> Nothing new.</li>' : ""}${flags.join("")}</ul>`;
+  return `<div class="rows">${rows.join("")}</div>`;
 }
 
-function line_html(l, i) {
-  const category = CATEGORIES.find((c) => c[0] === l.category)?.[1] || l.category;
-  return `<div class="line ${l.on ? "" : "off"}" data-i="${i}">
-    <input type="checkbox" data-act="tick" ${l.on ? "checked" : ""} aria-label="On their paperwork: ${esc(l.label)}">
-    <div class="name">${esc(l.label)}<small>${esc(category)}${l.quoted ? "" : " - added by you"}</small></div>
-    <input class="amount" type="text" inputmode="decimal" data-act="amount" value="${esc(l.amount)}" aria-label="Amount for ${esc(l.label)}">
-    <button class="icon" data-act="remove" aria-label="Remove ${esc(l.label)}">&times;</button>
-  </div>`;
+function copied_html() {
+  const rows = quote().rows.map((l, i) => `<div class="row two_col"><div class="n">${esc(l.label)}<b>${esc(line_money(l.category, l.amount))}</b></div>${btn("drop", "Remove", "", i)}</div>`).join("");
+  const done = rows ? tile("lines_done", "That's every line", "Compare with their total") : card("Nothing to compare yet", "Copy each line from their paperwork");
+  return `${rows ? `<div class="rows">${rows}</div>` : ""}${tiles(done, "one")}`;
 }
 
-function render_lines() {
-  const box = document.getElementById("check_lines");
-  if (box) box.innerHTML = lines.map(line_html).join("");
+const written_date = (iso) => (iso ? new Date(`${iso}T12:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "No date");
+const vin_card = () => card("Same car?", offer()?.vin ? `VIN ends in ${offer().vin.slice(-6)}` : "Ask for the VIN");
+
+/* Each step returns its signal, its cards and its one main button. */
+function step_view() {
+  const v = verdict;
+  const q = quote();
+  const unsettled = is_bad() ? `${v.why} Not settled yet.` : "";
+  if (saved.step === 0) {
+    const o = offer();
+    const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}`;
+    return [
+      signal("ASK FOR THE PAPERWORK", "Don't talk price until you have it.", words().arrive),
+      tiles(vin_card() + card("Their quote", about)),
+      main_btn("go", "I have the paperwork", 1),
+    ];
+  }
+  if (saved.step === 1) {
+    if (copying_lines()) return [v, copied_html(), main_btn("sheet", "Add a line", "line")];
+    if (is_bad()) return [v, tiles(tile("refuse", "They won't fix it", "Time to leave") + tile("sheet", "Something else extra", "Add another charge", "extra")) + rows_html(), main_btn("fixed", "They fixed it")];
+    const left = lines_left();
+    const cards = rows_html() + tiles(tile("sheet", "Something extra on it?", "Fees or add-ons that aren't in the quote", "extra"), "one");
+    const settled = !left && !v.stale && !["too_high", "spoken", "spoken_no_beat"].includes(v.code);
+    const shown = settled ? signal("EVERY LINE MATCHES", `The total is ${money(v.total)}.`, words().matches, "sign") : v;
+    return [shown, cards, left ? main_btn("next_line", `${left} left to check`) : main_btn("go", "Next: test drive", 2)];
+  }
+  if (saved.step === 2) {
+    return [
+      signal("TEST DRIVE", unsettled || "Drive the car you're buying, not one like it.", words().drive),
+      tiles(vin_card() + tile("sheet", "Add-ons on it?", "Add what they charge", "extra")),
+      main_btn("go", "Done driving", 3),
+    ];
+  }
+  if (saved.step === 3) {
+    if (is_bad()) return [v, "", main_btn("go", "Back to the paperwork", 1)];
+    const not_asked = brief.incentives.filter((i) => !i.asked && !i.offered).length;
+    return [
+      signal("PUSH ONCE", "Say it, then stay quiet.", v.push_line, "counter"),
+      tiles(tile("pushed", "They said no", "See what to do") + tile("sheet", "Offers to ask about", `${not_asked} not asked yet`, "offers")),
+      main_btn("sheet", "They gave a price", "price"),
+    ];
+  }
+  const leave = tile("sheet", "Leave", "What to say", "leave");
+  const extras = tile("sheet", "They added extras", "Add the charge", "extra");
+  if (v.cls === "leave") {
+    const other = is_bad() ? tile("fixed", "They fixed it", "Check the lines again") : card("Nothing is signed", "You can go");
+    return [v, tiles(tile("sheet", "They gave a new price", "Before you go", "price") + other), main_btn("finish", "I left", "Left without signing")];
+  }
+  if (v.cls === "sign") return [v, tiles(extras + leave), main_btn("finish", "I signed", "Signed")];
+  if (v.cls === "call") return [v, tiles(tile("finish", "I signed", "Save it to notes", "Signed") + leave), main_btn("limits", "Show my limits")];
+  if (q.spoken !== null) return [v, tiles(extras + leave), main_btn("sheet", "It's on paper now", "price")];
+  const push = v.code === "push";
+  return [v, tiles(leave, "one"), main_btn("go", push ? "Go to the push" : "Back to the paperwork", push ? 3 : 1)];
 }
 
-/* ---------- sections ---------- */
-
-function signal_state() {
-  const offer = current_offer();
-  const vehicle = current_vehicle();
-  const quoted = offer ? num(offer.otd_number ?? offer.otd) : null;
-  const checked = check && check.paperwork_otd !== null && check.paperwork_otd !== undefined ? check.paperwork_otd : null;
-  const current = checked !== null && !check.matches_quote ? checked : quoted;
-  if (!offer || current === null) return { cls: "none", word: "GET IT IN WRITING", why: "No written out-the-door number from this dealer yet. Ask for an itemized OTD on one VIN." };
-  const walk = num(vehicle?.walk_away_otd);
-  const itemized = offer.otd_kind === "itemized" || lines.length > 0;
-  const target = num(vehicle?.target_otd);
-  const rival = num(brief.best_competing?.otd);
-  // A removed fee helps the buyer; a removed incentive does not.
-  const dirty = check && !check.matches_quote && check.flags.some((f) => f.kind !== "removed" || f.category === "incentive");
-  const quoted_add_ons = (offer.add_ons || "").trim() !== "";
-  if (lines.length && (check_pending || check_error)) return { cls: "none", word: "CHECKING", why: check_error ? "The paperwork check failed, so there is no signing signal. Fix the lines above." : "Checking their paperwork against the written quote." };
-  if (walk !== null && current > walk) return { cls: "walk", word: "WALK", why: `${money(current)} is above your walk-away of ${money(walk)}. Leave politely and keep the email thread.` };
-  if (!itemized) return { cls: "counter", word: "GET IT ITEMIZED", why: `${money(current)} is not itemized. Ask for every line in writing (sale price, each fee, tax, title) before you agree to anything.` };
-  if (quoted_add_ons) return { cls: "counter", word: "COUNTER", why: "The written quote itself includes add-ons. Ask for a quote without them before you sign." };
-  if (dirty) return { cls: "counter", word: "COUNTER", why: "Their paperwork has lines that are not in the written quote. Do not sign until each is removed or explained." };
-  if (rival !== null && current > rival) return { cls: "counter", word: "COUNTER", why: `A comparable vehicle has a written offer of ${money(rival)}. Ask them to beat it in writing.` };
-  if (target !== null && current > target) return { cls: "counter", word: "COUNTER", why: `Above your target of ${money(target)}. Ask for the target number.` };
-  if (target === null) return { cls: "counter", word: "SET A TARGET", why: "No target OTD is set for this vehicle, so there is nothing to judge this number against. Set one in the dashboard settings." };
-  return { cls: "sign", word: "OK TO SIGN", why: "At or below your target and nothing new on the paperwork. Read every page against the written quote first." };
-}
-function render_signal() {
-  const box = document.getElementById("signal");
-  if (!box) return;
-  const s = signal_state();
-  box.className = `signal ${s.cls}`;
-  box.innerHTML = `<strong>${esc(s.word)}</strong>${esc(s.why)}`;
-}
-
-function citable_tag(level) {
-  if (level === "signed") return '<span class="tag good">signed buyer\'s order</span>';
-  if (level === "written") return '<span class="tag warn">written, no VIN order</span>';
-  return '<span class="tag bad">not citable</span>';
-}
-
-function numbers_html() {
-  const offer = current_offer();
-  const vehicle = current_vehicle();
-  const rival = brief.best_competing;
-  const cell = (label, value) => `<div><span class="label">${esc(label)}</span><span class="value">${value}</span></div>`;
-  const mismatch = offer?.msrp_flag ? `<div class="errors">${esc(offer.msrp_note)}</div>` : "";
-  return `${mismatch}<div class="numbers">
-    ${cell("Their written OTD", offer ? money(offer.otd_number) : "none")}
-    ${cell("Best competing written OTD", rival ? money(rival.otd) : "none")}
-    ${cell("Your target", money(vehicle?.target_otd))}
-    ${cell("Walk away above", money(vehicle?.walk_away_otd))}
-    ${cell(`Discount ${offer?.discount_basis || "vs quoted MSRP"}`, offer && offer.discount !== null && offer.discount !== undefined ? `${money(offer.discount)}${offer.discount_pct === null || offer.discount_pct === undefined ? "" : ` (${offer.discount_pct}%)`}` : "n/a")}
-    ${cell("Days on lot", esc(offer?.days_on_lot || "unknown"))}
-  </div>
-  ${offer ? `<p class="muted">${citable_tag(offer.citable)} ${esc(offer.vin ? "VIN " + offer.vin : "no VIN yet")}${rival ? " - say 'a comparable vehicle', never the rival's name" : ""}</p>` : ""}`;
-}
-
-function script_html(script) {
-  if (!script) return "";
-  const block = (title, text) => (text ? `<div class="script_block"><b>${esc(title)}</b>${esc(text)}</div>` : "");
-  const replies = (script.replies || []).map((r) => `<div class="when">${esc(r.when)}</div><div class="say">${esc(r.say)}</div>`).join("");
-  return `${block("Goal", script.goal)}${block("If they call you", script.opener_incoming)}${block("If you call them back", script.opener_callback)}${block("The ask", script.the_ask)}
-    ${replies ? `<div class="script_block"><b>If they say</b>${replies}</div>` : ""}${block("If they keep pushing", script.if_they_keep_pushing)}${block("Close", script.close)}`;
-}
-
-function scripts_html() {
-  const round = current_round();
-  const mine = (brief.phone_scripts || []).filter((s) => String(s.round) === String(round) || s.round === "visit");
-  return mine.map((s, i) => `<details ${i === 0 ? "" : ""}><summary>${esc(s.title || "Phone script")}</summary>${script_html(s)}</details>`).join("")
-    || '<p class="muted">No phone scripts in the data file.</p>';
-}
-
-function tactics_html() {
-  return (brief.tactics || []).map((t) => `<details><summary>${esc(t.name)}</summary>
-    <p class="muted">${esc(t.what_they_do)}</p>${(t.replies || []).map((r) => `<div class="say">${esc(r)}</div>`).join("")}</details>`).join("");
-}
-
-function notes_html() {
-  const notes = (brief.messages || []).filter((m) => m.channel === "visit" || m.channel === "phone");
-  return notes.slice().reverse().map((m) => `<div class="note"><time>${esc(m.date)}</time>${esc(m.summary)}</div>`).join("")
-    || '<p class="muted">No notes yet.</p>';
-}
-
-function offer_select_html() {
-  if (brief.offers.length < 2) return "";
-  return `<label class="muted" for="offer_pick">Offer to check</label>
-    <select id="offer_pick">${brief.offers.map((o) => `<option value="${esc(o.id)}" ${o.id === offer_id ? "selected" : ""}>${esc(o.id)} - ${esc(money(o.otd_number))}${o.date ? " - " + esc(o.date) : ""}</option>`).join("")}</select>`;
+function leave_by() {
+  const at = new Date(saved.leave_at || Date.now() + VISIT_MINUTES * 60000);
+  return at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
 }
 
 function render() {
-  const d = brief.dealer;
-  const contact = [d.contacts, d.phone, d.email].filter(Boolean);
-  const offer = current_offer();
-  root.innerHTML = `
-    <div class="top"><div><h1>${esc(d.name)}</h1><span class="muted">${esc(contact.join(" - "))}</span></div>
-      <div><span class="tag">Round ${esc(current_round())}</span> <a href="/brief/${encodeURIComponent(d.id)}">Print brief</a></div></div>
-    <div class="muted"><a href="/">Dashboard</a>${d.phone ? ` - <a href="tel:${esc(d.phone)}">Call</a>` : ""}</div>
-    ${tactics?.call_rules ? `<div class="rules">${esc(tactics.call_rules)}</div>` : ""}
-    <div id="signal" class="signal none"></div>
-    <section class="card"><h2>Numbers</h2>${offer_select_html()}${numbers_html()}</section>
-    <section class="card"><h2>Check their paperwork</h2>
-      <p class="muted">Tick each line that is on their paperwork. Fix any amount that differs. Add lines they added.</p>
-      <div id="check_lines"></div>
-      ${lines.length ? "" : '<p class="muted">This quote has no itemized lines, so there is nothing to compare yet. Enter each line from their paperwork and the total is recalculated.</p>'}
-      <form id="add_line" class="add_row">
-        <select name="category" aria-label="Line type">${CATEGORIES.map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
-        <input type="text" name="amount" inputmode="decimal" placeholder="Amount" aria-label="Amount" required>
-        <input class="wide" type="text" name="label" placeholder="Line name, e.g. Dealer prep" aria-label="Line name" required>
-        <button class="primary wide" type="submit">Add line</button>
-      </form>
-      <div id="check_result" class="result"></div></section>
-    <section class="card"><h2>Scripts and replies</h2>${scripts_html()}</section>
-    <section class="card"><h2>When they use a tactic</h2>${tactics_html()}</section>
-    <section class="card"><h2>Ask about these offers</h2><div class="incent">${brief.incentives.map((i) => `<span class="tag ${i.offered ? "good" : i.asked ? "warn" : ""}">${esc(incentive_label(i.name))}: ${i.offered ? "offered" : i.asked ? "asked" : "not asked"}</span>`).join("")}</div></section>
-    <section class="card"><h2>Notes</h2>
-      <form id="note_form"><textarea name="text" rows="3" placeholder="What they said, who said it" required></textarea>
-        <button class="primary" type="submit" style="margin-top:.4rem">Save note</button> <span id="note_saved" class="saved"></span></form>
-      <div id="notes">${notes_html()}</div></section>
-    <section class="card"><h2>New number from them</h2>
-      <form id="number_form"><div class="row2"><input type="text" name="otd" inputmode="decimal" placeholder="OTD amount" required aria-label="OTD amount">
-        <select name="otd_kind" aria-label="How firm"><option value="estimate">Said out loud</option><option value="itemized">Itemized in writing</option></select></div>
-        <input type="text" name="vin" placeholder="VIN (if known)" aria-label="VIN" style="margin-bottom:.4rem">
-        <label class="check"><input type="checkbox" name="buyers_order"> Signed buyer's order with VIN</label>
-        <input type="text" name="notes" placeholder="Notes" aria-label="Notes" style="margin-bottom:.4rem">
-        <button class="primary" type="submit">Save number</button> <span id="number_saved" class="saved"></span>
-        <div id="number_errors"></div></form></section>`;
-  render_lines();
-  render_check_result();
-  render_signal();
-  bind();
+  if (!verdict) return;
+  const [s, cards, main] = step_view();
+  const known = verdict.limits;
+  const written = offer()?.quote_total ?? null;
+  const on_paper = known && known.quote !== null && verdict.total !== null && verdict.total !== known.quote;
+  const price_label = on_paper ? "On their paper" : "Their quote";
+  const price = on_paper ? verdict.total : written;
+  const beat = known ? known.beat : (brief.best_competing?.otd ?? null);
+  app.innerHTML = `<header class="top"><span>Leave by <b>${esc(leave_by())}</b></span>${btn("sheet", "More", "", "more")}</header>
+    <div class="nums">
+      <div><small>${price_label}</small><b>${price === null ? "None yet" : esc(money(price))}</b></div>
+      <div><small>Price to beat</small><b>${beat === null ? "None yet" : esc(money(beat))}</b></div>
+      ${btn("limits", "<small>My limits</small><b>Show</b>")}
+    </div>
+    <main>
+      <section class="signal"><div class="verdict ${s.cls}" role="status"><b>${esc(s.word)}</b><span>${esc(s.why)}</span></div>${say(s.line, "huge")}</section>
+      ${cards}
+    </main>
+    <div class="dock">${main}${btn("sheet", `${BUBBLE}<span>They said...</span>`, "said", "said")}</div>
+    <nav aria-label="Visit steps">${STEPS.map(([name, icon], i) => `<button type="button" data-a="go" data-v="${i}" ${i === saved.step ? 'aria-current="step"' : ""}>${icon}<span>${name}</span></button>`).join("")}</nav>`;
 }
 
-function select_offer(id) {
-  offer_id = id;
-  const offer = current_offer();
-  lines = offer ? lines_from_offer(offer) : [];
-  check = null;
-  check_error = "";
-  if (offer) run_check();
+/* ---------- sheets ---------- */
+
+const panel = (title, body, foot = "") => `<div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="head"><h2>${esc(title)}</h2>${btn("close", "Close", "plain")}</div><div class="body">${body}</div>${foot ? `<div class="foot">${foot}</div>` : ""}</div>`;
+const amount_field = (extra = "") => `<input class="field" id="amount" inputmode="decimal" autocomplete="off" placeholder="$0" ${extra}>`;
+const chips = (names) => `<div class="chips">${names.map((n) => btn("chip", esc(n), sheet_arg === n ? "on" : "", n)).join("")}</div>`;
+const their_replies = () => brief.visit_replies.map((r, i) => ({ ...r, i })).filter((r) => sheet_arg === "all" || r.first);
+const visit_notes = () => brief.messages.filter((m) => m.channel === "visit" || m.channel === "phone").reverse();
+
+function script_html(s) {
+  const beat = brief.best_competing ? money(brief.best_competing.otd) : "[best written number]";
+  const fill = (text) => esc(String(text).replaceAll("[best written number]", beat));
+  const parts = [["Goal", s.goal], ["If they call", s.opener_incoming], ["If you call", s.opener_callback], ["Ask", s.the_ask], ["Time limit", s.time_limit], ["Push once", s.push_once], ["If they keep pushing", s.if_they_keep_pushing], ["Walking out", (s.walkout || []).join(" ")], ["Before leaving", s.before_leaving], ["Close", s.close]];
+  return `<details><summary>${esc(s.title)}</summary>
+    ${parts.filter(([, text]) => text).map(([name, text]) => `<p><b>${name}.</b> ${fill(text)}</p>`).join("")}
+    ${(s.replies || []).map((r) => `<p><span class="soft">${fill(r.when)}</span><br>${fill(r.say)}</p>`).join("")}</details>`;
 }
 
-/* ---------- events ---------- */
+function about_html() {
+  const o = offer();
+  const vehicle = brief.vehicles.find((v) => o && v.id === o.vehicle_id);
+  const facts = [
+    ["Car", vehicle ? [vehicle.year, vehicle.make, vehicle.model, vehicle.trim].filter(Boolean).join(" ") : ""],
+    ["VIN ends in", o?.vin?.slice(-6)],
+    ["Written", o ? `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}` : "Nothing yet"],
+    [o?.msrp_source === "sticker" ? "Sticker price" : "Quoted MSRP", o?.msrp ? money(Number(o.msrp)) : ""],
+    ["Days on lot", o?.days_on_lot],
+  ];
+  const rows = facts.filter(([, value]) => value).map(([name, value]) => `<div class="row two_col"><span class="soft">${name}</span><b>${esc(value)}</b></div>`).join("");
+  const warning = o?.msrp_note ? `<p>${esc(o.msrp_note)}</p>` : "";
+  const others = written_quotes().length > 1;
+  return `<div class="rows">${rows}</div>${warning}${others ? btn("sheet", "Check a different quote from this dealer", "", "quotes") : ""}`;
+}
 
-function now_stamp() {
+const SHEETS = {
+  said: () => panel("What did they say?", `<div class="push_down"></div><div class="they">${btn("sheet", "They gave a new price", "price_key", "price")}</div>
+    <div class="they">${their_replies().map((r) => btn("reply", `"${esc(r.they)}"`, "", r.i)).join("")}</div>
+    ${sheet_arg === "all" ? "" : btn("more_replies", "More things they say", "plain")}`),
+  reply: () => {
+    const r = brief.visit_replies[sheet_arg];
+    return panel(`"${r.they}"`, `${say(r.say, "huge")}${say(r.also, "", "If they push")}<details><summary>Why they say this</summary><p>${esc(r.why)}</p></details>`,
+      btn("sheet", "They said something else", "", "said") + btn("log", "Save to notes", "", sheet_arg));
+  },
+  extra: () => panel("What did they add?", `${chips(Object.keys(EXTRAS))}<label>How much?${amount_field()}</label>${btn("extra_save", "Add it", "primary")}`),
+  line: () => panel("Add a line", `${chips(Object.keys(COPIED_LINES))}<label>How much?${amount_field()}</label>${btn("line_save", "Add it", "primary")}`),
+  differ: () => {
+    const l = quote().rows[sheet_arg];
+    return panel(`${l.label} on their paperwork`, `<p class="soft">Your quote says ${esc(line_money(l.category, l.quoted))}</p>${amount_field('aria-label="Amount on their paperwork"')}${btn("differ_save", "Save", "primary")}${btn("missing", "It's not on there at all")}`);
+  },
+  price: () => panel("Their new price", `<label>Out-the-door total${amount_field(`value="${esc(quote().spoken ?? "")}"`)}</label><p class="soft">Is it on paper?</p>${btn("price_said", "No, they only said it")}${btn("price_written", "Yes, it's on the buyer's order")}`),
+  note: () => panel("Notes", `<textarea id="note" rows="3" placeholder="What they said, who said it" aria-label="Note"></textarea>${btn("note_save", "Save note", "primary")}
+    ${visit_notes().map((m) => `<div class="note"><small>${esc(m.date)}</small> ${esc(m.summary)}</div>`).join("")}`),
+  offers: () => panel("Offers to ask about", `${say(`Which offers do I qualify for?${current_vehicle ? ` I drive a ${current_vehicle}.` : ""}`)}<p class="soft">Tap to change</p>
+    ${brief.incentives.map((i) => btn("incentive", `<b>${esc(INCENTIVE_WORDS[i.name] || i.name)}</b><span>${i.offered ? "They offered it" : i.asked ? "Asked" : "Not asked"}</span>`, "spread", i.name)).join("")}`),
+  scripts: () => panel("Phone call scripts", brief.phone_scripts.map(script_html).join("")),
+  quote: () => panel("About this quote", about_html()),
+  quotes: () => panel("Which quote?", written_quotes().map((o) => btn("pick", `<b>${esc(money(o.quote_total))}</b><span>${esc(written_date(o.date))}, ${o.itemized ? "every line" : "total only"}</span>`, `spread ${o.id === offer_id() ? "on" : ""}`, o.id)).join("")),
+  more: () => {
+    const d = brief.dealer;
+    const call = d.phone ? link(`tel:${d.phone.replace(/[^\d+]/g, "")}`, `Call ${esc(d.contacts || d.name)}`) : "";
+    return panel("More", `${btn("sheet", "Notes", "", "note")}${btn("sheet", "About this quote", "", "quote")}${btn("sheet", "Phone call scripts", "", "scripts")}
+      ${link(`/brief/${encodeURIComponent(d.id)}`, "Print the cheatsheet")}${call}${link("/", "Dashboard (shows other dealers)")}
+      <p class="soft">${esc([d.name, d.contacts, d.phone, d.email].filter(Boolean).join(" | "))}</p>`);
+  },
+  leave: () => panel("Leave", say(words().email_it, "huge") + say(words().goodbye, "", "Then"), btn("sheet", "They said...", "", "said") + btn("close", "Back")),
+};
+
+function show_sheet(name, arg = null) {
+  sheet = name;
+  sheet_arg = arg;
+  sheet_root.innerHTML = name ? SHEETS[name]() : "";
+  document.body.classList.toggle("locked", !!name);
+}
+const close_sheet = () => show_sheet(null);
+
+/* ---------- limits window ---------- */
+
+function show_limits() {
+  const known = verdict?.limits;
+  if (!known) return;
+  const { latest, latest_kind, quote: written, target, beat, walk_away } = known;
+  const gap = (limit, under, over) => (latest === null || limit === null ? "" : latest <= limit ? `${money(limit - latest)} ${under}` : `${money(latest - limit)} ${over}`);
+  const how = { spoken: "only spoken", paperwork: "on their paperwork", quoted: "same as the quote" }[latest_kind];
+  const row = (label, sub, value, cls = "") => `<div class="limit ${cls}"><div><b>${label}</b><span>${esc(sub)}</span></div><strong>${esc(value === null ? "None" : money(value))}</strong></div>`;
+  limits_box.innerHTML = `<div class="limits_body"><h2>My limits</h2>
+    ${row("Their latest price", latest === null ? "nothing yet" : how, latest, "latest")}
+    ${row("My target", target === null ? "not set" : gap(target, "under it", "over it"), target)}
+    ${row("Price to beat", beat === null ? "no other written price" : gap(beat, "under it", "over it"), beat)}
+    ${row("Leave above", walk_away === null ? "not set" : gap(walk_away, "of room left", "too high"), walk_away)}
+    ${row("Their quote", written === null ? "nothing in writing" : latest === written ? "in writing" : latest < written ? `${money(written - latest)} lower now` : `${money(latest - written)} higher now`, written)}
+    <button type="button" class="primary" data-a="hide_limits">Hide</button></div>`;
+  limits_box.showModal();
+}
+limits_box.addEventListener("click", (e) => {
+  // A tap on the backdrop lands on the dialog element itself.
+  if (e.target === limits_box) limits_box.close();
+});
+function clear_limits() {
+  limits_box.innerHTML = "";
+}
+limits_box.addEventListener("close", clear_limits);
+// The browser may bring this page back from its cache, which would reopen the window.
+window.addEventListener("pagehide", () => {
+  limits_box.close();
+  clear_limits();
+});
+
+/* ---------- actions ---------- */
+
+let toast_timer = null;
+function flash(text) {
+  const box = document.getElementById("toast");
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(toast_timer);
+  toast_timer = setTimeout(() => { box.hidden = true; }, 2200);
+}
+
+function typed_amount(allow_zero = false) {
+  const text = document.getElementById("amount").value.replace(/[$,\s]/g, "");
+  const n = Number(text);
+  return text !== "" && Number.isFinite(n) && (allow_zero ? n >= 0 : n > 0) ? n : null;
+}
+
+function go(step) {
+  saved.step = Number(step);
+  close_sheet();
+  store();
+  render();
+  scrollTo(0, 0);
+}
+
+/* An extra goes on top where it is seen; a copied line keeps the order of their paperwork. */
+function add_row(category, label, amount) {
+  const row = { category, label, quoted: null, amount, extra: true };
+  if (copying_lines()) quote().rows.push(row);
+  else quote().rows.unshift(row);
+  close_sheet();
+  changed();
+}
+
+function set_amount(index, amount) {
+  quote().rows[index].amount = amount;
+  close_sheet();
+  changed();
+}
+
+const stamp = () => {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
-}
+};
 
-function bind() {
-  const box = document.getElementById("check_lines");
-  box.addEventListener("click", (e) => {
-    const act = e.target.dataset.act;
-    const i = Number(e.target.closest(".line")?.dataset.i);
-    if (act === "remove") {
-      lines.splice(i, 1);
-      render_lines();
-      schedule_check();
-    }
-  });
-  box.addEventListener("change", (e) => {
-    if (e.target.dataset.act !== "tick") return;
-    const i = Number(e.target.closest(".line").dataset.i);
-    lines[i].on = e.target.checked;
-    render_lines();
-    schedule_check();
-  });
-  box.addEventListener("input", (e) => {
-    if (e.target.dataset.act !== "amount") return;
-    lines[Number(e.target.closest(".line").dataset.i)].amount = e.target.value;
-    schedule_check();
-  });
-  document.getElementById("add_line").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    lines.push({ category: f.get("category"), label: String(f.get("label")).trim(), amount: String(f.get("amount")), on: true, quoted: false });
-    e.target.reset();
-    render_lines();
-    run_check();
-  });
-  const pick = document.getElementById("offer_pick");
-  if (pick) pick.addEventListener("change", () => { select_offer(pick.value); render(); });
-
-  document.getElementById("note_form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const text = new FormData(e.target).get("text").trim();
-    const stamp = now_stamp();
-    try {
-      const row = await api("POST", "/messages", {
-        dealer_id, date: stamp.date, direction: "in", channel: "visit", round: String(current_round()),
-        subject: "Visit note", summary: `${stamp.time} ${text}`,
-      });
-      brief.messages.push(row);
-      e.target.reset();
-      document.getElementById("notes").innerHTML = notes_html();
-      document.getElementById("note_saved").textContent = "Saved";
-    } catch (err) {
-      document.getElementById("note_saved").textContent = "";
-      alert("Note not saved: " + err.message);
-    }
-  });
-
-  document.getElementById("number_form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    const stamp = now_stamp();
-    const offer = current_offer();
-    const body = {
-      dealer_id, vehicle_id: offer?.vehicle_id || current_vehicle()?.id || "", round: String(current_round()), date: stamp.date,
-      otd: String(f.get("otd")).replace(/[$,\s]/g, ""), otd_kind: f.get("otd_kind"), vin: String(f.get("vin")).trim(),
-      buyers_order: f.get("buyers_order") ? "yes" : "no", notes: `${stamp.time} at visit. ${String(f.get("notes")).trim()}`.trim(),
-    };
-    const errors = document.getElementById("number_errors");
-    try {
-      const saved = await api("POST", "/offers", body);
-      offer_id = saved.id;
-      errors.innerHTML = "";
-      await load();
-      document.getElementById("number_saved").textContent = "Saved";
-    } catch (err) {
-      errors.innerHTML = `<div class="errors">${esc(err.message)}</div>`;
-    }
-  });
-}
-
-async function load() {
-  [brief, state] = await Promise.all([api("GET", `/brief/${encodeURIComponent(dealer_id)}`), api("GET", "/state")]);
-  const ids = brief.offers.map((o) => o.id);
-  if (!ids.includes(offer_id)) {
-    const itemized = brief.offers.filter((o) => lines_from_offer(o).length > 0);
-    const priced = brief.offers.filter((o) => o.otd_number !== null && o.otd_number !== undefined);
-    const pool = itemized.length ? itemized : priced.length ? priced : brief.offers;
-    offer_id = (pool[pool.length - 1] || {}).id || "";
+/* One write at a time, so a double tap cannot record a price or a note twice. */
+async function save_once(what, work) {
+  if (busy) return;
+  busy = true;
+  try {
+    await work();
+  } catch (err) {
+    flash(`${what} not saved: ${err.message}`);
+  } finally {
+    busy = false;
   }
-  const offer = current_offer();
-  lines = offer ? lines_from_offer(offer) : [];
-  check = null;
-  check_pending = lines.length > 0;
-  render();
-  if (offer) run_check();
 }
+
+async function add_note(text) {
+  const at = stamp();
+  const row = await api("POST", "/messages", { dealer_id, date: at.date, direction: "in", channel: "visit", round: String(round), subject: "Visit note", summary: `${at.time} ${text}` });
+  brief.messages.push(row);
+}
+
+function new_offer(price, more) {
+  const at = stamp();
+  const o = offer();
+  return {
+    dealer_id,
+    vehicle_id: o?.vehicle_id || brief.vehicles[0]?.id || "",
+    round: String(round),
+    date: at.date,
+    otd: price.toFixed(2),
+    buyers_order: "no",
+    vin: o?.vin || "",
+    msrp: o?.msrp || "",
+    msrp_source: o?.msrp_source || "",
+    days_on_lot: o?.days_on_lot || "",
+    ...more,
+    notes: `${at.time} ${more.notes}`,
+  };
+}
+
+function save_spoken(price) {
+  return save_once("Price", async () => {
+    const q = quote();
+    q.spoken = price;
+    q.pushed = true;
+    saved.step = 4;
+    close_sheet();
+    changed();
+    scrollTo(0, 0);
+    await api("POST", "/offers", new_offer(price, { otd_kind: "estimate", notes: SPOKEN_NOTE }));
+    flash("Saved as spoken");
+  });
+}
+
+function save_written(price) {
+  return save_once("Price", async () => {
+    const id = encodeURIComponent(dealer_id);
+    const { new_offer: lines } = await api("POST", `/verdict/${id}`, verdict_request({ new_price: price }));
+    const row = await api("POST", "/offers", new_offer(price, { ...lines, otd_kind: "itemized", notes: "on the buyer's order at the visit" }));
+    brief = await api("GET", `/brief/${id}`);
+    saved.picked = row.id;
+    saved.quotes[row.id] = { ...fresh_quote(offer()), pushed: true };
+    close_sheet();
+    flash("Saved. Check the lines again");
+    forget_verdict();
+    go(1);
+    changed();
+  });
+}
+
+const ACTIONS = {
+  close: close_sheet,
+  sheet(v) {
+    const [name, arg] = v.split(":");
+    show_sheet(name, arg === undefined ? null : Number(arg));
+  },
+  more_replies: () => show_sheet("said", "all"),
+  reply: (v) => show_sheet("reply", Number(v)),
+  chip(v) {
+    const typed = document.getElementById("amount").value;
+    show_sheet(sheet, v);
+    document.getElementById("amount").value = typed;
+  },
+  go,
+  limits: show_limits,
+  hide_limits: () => limits_box.close(),
+  same(i) {
+    quote().rows[i].amount = quote().rows[i].quoted;
+    changed();
+  },
+  differ_save() {
+    const n = typed_amount(true);
+    if (n !== null) set_amount(sheet_arg, n);
+  },
+  missing: () => set_amount(sheet_arg, 0),
+  drop(i) {
+    quote().rows.splice(Number(i), 1);
+    Object.assign(quote(), { every_line: false, refused: false });
+    changed();
+  },
+  extra_save() {
+    const n = typed_amount();
+    if (n === null) return;
+    const name = sheet_arg || "Something else";
+    add_row(EXTRAS[name], name === "Something else" ? "Extra charge" : name, n);
+  },
+  line_save() {
+    const n = typed_amount();
+    if (n === null) return;
+    const name = sheet_arg || "Other fee";
+    add_row(COPIED_LINES[name], name, n);
+  },
+  async lines_done() {
+    quote().every_line = true;
+    const result = await changed();
+    if (result?.code !== "every_line") return;
+    const q = quote();
+    q.every_line = false;
+    const listed = q.rows.reduce((t, l) => t + (l.category === "incentive" ? -l.amount : l.amount), 0);
+    flash(`${money(Math.round((q.total - listed) * 100) / 100)} is still missing`);
+  },
+  fixed() {
+    // The rows to clear are only known once the server has judged the rows as they are now.
+    if (verdict.stale) return;
+    const q = quote();
+    const bad = verdict.bad_rows;
+    if (copying_lines()) {
+      q.rows = q.rows.filter((_, i) => !bad.includes(i));
+    } else {
+      bad.forEach((i) => { q.rows[i].amount = null; });
+      q.rows = q.rows.filter((r) => !r.extra);
+    }
+    Object.assign(q, { every_line: false, refused: false });
+    go(1);
+    changed();
+  },
+  refuse() {
+    quote().refused = true;
+    go(4);
+    changed();
+  },
+  pushed() {
+    quote().pushed = true;
+    go(4);
+    changed();
+  },
+  next_line: () => document.querySelector(".row.todo")?.scrollIntoView({ block: "center" }),
+  price_said() {
+    const n = typed_amount();
+    if (n !== null) save_spoken(n);
+  },
+  price_written() {
+    const n = typed_amount();
+    if (n !== null) save_written(n);
+  },
+  log: (i) => save_once("Note", async () => {
+    await add_note(`They said: "${brief.visit_replies[i].they}"`);
+    close_sheet();
+    flash("Saved to notes");
+  }),
+  note_save: () => save_once("Note", async () => {
+    const text = document.getElementById("note").value.trim();
+    if (!text) return;
+    await add_note(text);
+    close_sheet();
+    flash("Note saved");
+  }),
+  finish: (what) => save_once("Note", async () => {
+    const price = verdict.limits?.latest;
+    await add_note(price === null || price === undefined ? what : `${what} at ${money(price)}`);
+    flash("Saved to notes");
+  }),
+  incentive: (name) => save_once("Offer", async () => {
+    const list = brief.incentives.map((i) => ({ ...i }));
+    const item = list.find((i) => i.name === name);
+    // Not asked, then asked, then offered, then back to not asked.
+    if (item.offered) item.asked = item.offered = false;
+    else if (item.asked) item.offered = true;
+    else item.asked = true;
+    const names = (key) => list.filter((i) => i[key]).map((i) => i.name).join("; ");
+    await api("PATCH", `/dealers/${encodeURIComponent(dealer_id)}`, { incentives_asked: names("asked"), incentives_offered: names("offered") });
+    brief.incentives = list;
+    show_sheet("offers");
+    render();
+  }),
+  pick(id) {
+    saved.picked = id;
+    saved.quotes[id] = reconcile(offer(), saved.quotes[id]);
+    forget_verdict();
+    go(1);
+    changed();
+  },
+};
+
+document.addEventListener("click", (e) => {
+  const button = e.target.closest("[data-a]");
+  if (button) ACTIONS[button.dataset.a](button.dataset.v);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  // Closed here as well as by the dialog itself, which not every engine does for every key press.
+  if (limits_box.open) limits_box.close();
+  else if (sheet) close_sheet();
+});
 
 (async () => {
   try {
-    tactics = await api("GET", "/tactics");
-    await load();
+    const [loaded, state] = await Promise.all([api("GET", `/brief/${encodeURIComponent(dealer_id)}`), api("GET", "/state")]);
+    brief = loaded;
+    round = state.round.current;
+    current_vehicle = state.config.buyer?.current_vehicle || "";
+    document.title = `Visit: ${brief.dealer.name}`;
+    load_saved();
+    forget_verdict();
+    refresh();
   } catch (err) {
-    root.innerHTML = `<div class="errors">Could not load this dealer (${esc(dealer_id)}): ${esc(err.message)}</div><p><a href="/">Back to the dashboard</a></p>`;
+    app.innerHTML = `<p class="loading">Could not load this dealer (${esc(dealer_id)}): ${esc(err.message)}</p><p class="loading"><a href="/">Back to the dashboard</a></p>`;
   }
 })();
