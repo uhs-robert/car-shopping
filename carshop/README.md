@@ -6,10 +6,10 @@ Standard library only, Python 3.12+. The CLI (`carshop/cli.py`) and the HTTP ser
 
 - `schema.py`: `TABLES` (dealers, offers, trade_offers, messages, tasks, vehicles; each with `columns`, field kinds and choices), `CONFIG_FIELDS`, `validate_row(table, row, dealer_ids=None, vehicle_ids=None)` returns a normalized row or raises `ValidationError` (`.errors` is a list of strings), `validate_config_value(section, key, raw)`.
 - `workspace.py`: `Workspace(path)` with `read_config()`, `write_config(cfg)`, `get_setting("a.b")`, `set_setting("a.b", raw)`, `read_table(t)`, `write_table(t, rows)`, `add_row(t, fields)` (assigns an id when absent), `update_row(t, id, changes)`, `delete_row(t, id)`, `read_template(n)`, `init(sample=False)`. `resolve_workspace_path(flag)` picks the folder: flag, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo. `vehicles` is a table stored in `config.toml` as `[[vehicles]]`; the row functions treat it like the CSV tables. Errors: `ValidationError` for bad input, `WorkspaceError` for a missing workspace.
-- `analysis.py`: `build_state(ws, today=None)`, `check_line_items_for_offer(ws, offer_id, paperwork)`, plus the pure helpers `citable_level`, `analyze_offer`, `pick_best`, `best_trade`, `net_cost`, `derive_actions`, `check_line_items`.
+- `analysis.py`: `build_state(ws, today=None)`, `check_line_items_for_offer(ws, offer_id, paperwork)`, `visit_decision(ws, dealer_id, request, words)`, plus the pure helpers `citable_level`, `analyze_offer`, `pick_best`, `best_trade`, `net_cost`, `derive_actions`, `check_line_items`, `visit_verdict`, `default_quote` and `lines_for_new_price`.
 - `draft.py`: `draft_context(ws, dealer_id, round=None, today=None)`; fills `{{placeholder}}` templates (`first_name`, `contact_name`, `dealer_name`, `vehicle`, `best_otd`, `deadline`, `from_email`).
 - `drafts.py`: draft files under `<workspace>/drafts/round-N/{emails,phone,website}/` (files directly in `round-N/` are still read; kinds are email, `phone_script` and `web_form`; `new_draft` writes to `emails/`). `list_drafts(ws, round, dealer_id, status, with_body)`, `read_draft`, `show_draft`, `validate_front_matter(front)` (list of problems), `update_draft(ws, path, changes)` (tracking keys and status only; body untouched), `new_draft(ws, dealer_id, round, reply_to)`, `draft_args(ws, path)` (mail-tool fields plus a body-only copy under `drafts/.body/`). Paths are relative to the drafts folder. API: `GET/POST /api/drafts` (`?round=&dealer=&status=&body=1`), `GET/PATCH /api/drafts/round-N/<channel>/file.md`.
-- `export.py`: `export_csv(ws, out)` (folder, or a zip when `out` ends in `.zip`), `visit_brief(ws, dealer_id, today=None)`, `render_brief_text(brief)`, `load_tactics_data()`.
+- `export.py`: `export_csv(ws, out)` (folder, or a zip when `out` ends in `.zip`), `visit_brief(ws, dealer_id, today=None)`, `build_cheatsheet(...)`, `render_brief_text(brief)`, `load_tactics_data()`.
 
 ## Contract for the server
 
@@ -24,6 +24,7 @@ Call these from handlers; return their results as JSON. Map `ValidationError` to
 | GET tactics and phone scripts | `export.load_tactics_data()` |
 | GET CSV export | `export.export_csv(ws, tmp_dir_or_zip)` |
 | GET visit brief | `export.visit_brief(ws, dealer_id)` |
+| POST visit decision | `analysis.visit_decision(ws, dealer_id, request, words)` |
 | GET draft context | `draft.draft_context(ws, dealer_id, round)` |
 | round advance | `ws.set_setting("rounds.current", n + 1)` |
 
@@ -48,10 +49,19 @@ Paperwork is `[{category, label, amount}]` with category one of `price`, `tax`, 
 
 ### Visit brief (`visit_brief`)
 
-`{today, dealer, vehicles, offers, best_competing {otd, vehicle_id, citable}|null, incentives [{name, asked, offered}], messages, trade, tactics, phone_scripts}`. The brief never carries a rival dealer's name.
+`{today, dealer, vehicles, offers (+ lines, itemized, quote_total, is_written_quote), quote_id, best_competing {otd, vehicle_id, citable}|null, incentives [{name, asked, offered}], messages, trade, tactics, phone_scripts, visit_lines, visit_replies, cheatsheet}`. The brief never carries a rival dealer's name. `cheatsheet` is ready-made text that the printed page and `carshop brief` both render.
+
+### Visit decision (`POST /api/verdict/<dealer id>`)
+
+Sign, counter, your call or leave is decided here and unit tested; the page only shows it. The body is `{offer_id, paperwork [{category, label, amount|null, extra}], own_quote, every_line, spoken, pushed, refused, new_price}`, where a null amount is a line not checked yet and amounts follow the line-item check. The answer is `{code, cls, word, why, line, push_line, bad_rows, unchecked, itemized, adopted, total, limits}`, plus `new_offer` (the columns for a new written price) when `new_price` is sent.
+
+- Every quoted line must be confirmed before `sign`, and a spoken price never signs.
+- A quote whose lines do not add up to its total counts as a total only: the buyer copies the lines from the dealer's paper until they reach it.
+- A price said out loud is saved as an offer with "spoken at the visit" in its notes, which keeps it from being picked as the written quote.
+- `word`, `why` and `line` never name or hint at the target or walk-away, since the salesperson can see the screen.
 
 ## For the skill and data-file authors
 
 - Round templates: `carshop/data/templates/round-N.md` are the defaults copied into a new workspace's `templates/`; the workspace copy wins when present. Round 4 is the in-store visit and its written follow-up.
-- `carshop/data/tactics.json` must be an object with `tactics` (list of cards with a `name`) and `phone_scripts` (list). Nothing else about its shape is assumed by the core.
+- `carshop/data/tactics.json` must be an object with `tactics` (list of cards with a `name`), `phone_scripts` (list), `visit_lines` (the one line to say per situation; `{beat}`, `{price}` and `{label}` are filled in) and `visit_replies` (`they`, `say`, `also`, `why`, the `tactics` card names it answers, and `first` for the ones shown first and printed). The dashboard and the skill read `tactics` and `phone_scripts`.
 - Citable rule: `signed` needs `otd_kind=itemized`, `buyers_order=yes` and a VIN; `written` needs `otd_kind=itemized`, no add-ons when `preferences.exclude_add_ons` is yes, and an accepted payment method; anything else is `none` and is never cited. `discount` is MSRP minus OTD.
