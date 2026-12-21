@@ -1,13 +1,15 @@
-"""Draft files: front matter parsing, validation, in-place updates and creation."""
+"""Draft files: front matter parsing, validation, in-place updates, creation and the API routes."""
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from carshop import drafts
 from carshop.schema import ValidationError
+from carshop.web import server
 from carshop.workspace import Workspace
 
 EMAIL = """---
@@ -221,6 +223,15 @@ class ChannelFolderTests(WorkspaceTestCase):
             [],
         )
 
+    def test_api_reads_and_updates_a_draft_in_a_channel_subfolder(self):
+        self.write("round-1/website/03-x.md", WEB_FORM)
+        response = server.dispatch(self.ws, "GET", "/api/drafts/round-1/website/03-x.md", b"", "")
+        self.assertEqual(json.loads(response.body)["kind"], "web_form")
+        response = server.dispatch(
+            self.ws, "PATCH", "/api/drafts/round-1/website/03-x.md", b'{"status": "sent"}', "application/json"
+        )
+        self.assertEqual(json.loads(response.body)["status"], "sent")
+
 
 class NewDraftTests(WorkspaceTestCase):
     def test_new_draft_uses_template_config_and_dealer(self):
@@ -320,6 +331,56 @@ class NewDraftTests(WorkspaceTestCase):
         body = Path(args["body_path"]).read_text(encoding="utf-8")
         self.assertFalse(body.startswith("---"))
         self.assertIn("Hi", body)
+
+
+class ApiTests(WorkspaceTestCase):
+    def call(self, method, path, body=None):
+        data = b"" if body is None else json.dumps(body).encode()
+        response = server.dispatch(self.ws, method, path, data, "application/json")
+        return response, json.loads(response.body)
+
+    def test_list_create_read_update(self):
+        response, rows = self.call("GET", "/api/drafts?round=1&status=draft")
+        self.assertEqual(response.status, 200)
+        response, created = self.call("POST", "/api/drafts", {"dealer_id": "summit-motors", "round": 1})
+        self.assertEqual(response.status, 201)
+        path = created["path"]
+        response, shown = self.call("GET", f"/api/drafts/{path}")
+        self.assertEqual(shown["status"], "draft")
+        response, updated = self.call("PATCH", f"/api/drafts/{path}", {"status": "approved"})
+        self.assertEqual(updated["status"], "approved")
+        _, rows = self.call("GET", "/api/drafts?status=approved&body=1")
+        self.assertIn(path, [r["path"] for r in rows])
+        self.assertTrue(all("body" in r for r in rows))
+
+    def test_reply_draft_posted_through_the_api_has_no_to(self):
+        response, created = self.call(
+            "POST", "/api/drafts", {"dealer_id": "riverbend-kia", "round": 1, "reply_to": 42}
+        )
+        self.assertEqual(response.status, 201)
+        self.assertEqual((created["front"]["to"], created["front"]["reply_to"]), ([], 42))
+
+    def test_errors(self):
+        self.assertEqual(self.call("GET", "/api/drafts/round-1/missing.md")[0].status, 404)
+        self.assertEqual(self.call("POST", "/api/drafts", {"dealer_id": "nobody"})[0].status, 404)
+        self.assertEqual(
+            self.call("POST", "/api/drafts", {"dealer_id": "summit-motors", "round": 9})[0].status, 400
+        )
+        self.assertEqual(self.call("GET", "/api/drafts?status=bogus")[0].status, 400)
+        _, rows = self.call("GET", "/api/drafts")
+        path = rows[0]["path"]
+        self.assertEqual(self.call("PATCH", f"/api/drafts/{path}", {"status": "bogus"})[0].status, 400)
+        self.assertEqual(self.call("PATCH", f"/api/drafts/{path}", {"subject": "x"})[0].status, 400)
+
+    def test_bad_line_item_category_is_a_400(self):
+        offer_id = self.ws.read_table("offers")[0]["id"]
+        response, body = self.call(
+            "POST",
+            f"/api/line-items/{offer_id}",
+            {"paperwork": [{"category": "bogus", "label": "x", "amount": 1}]},
+        )
+        self.assertEqual(response.status, 400)
+        self.assertIn("category", body["errors"][0])
 
 
 if __name__ == "__main__":

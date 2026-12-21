@@ -1,0 +1,411 @@
+"use strict";
+/* Plain-JS dashboard. All validation and price math live in the Python core; this file only
+   renders what the API returns and shows the server's error messages. */
+
+const NAV = [
+  ["overview", "Overview"], ["offers", "Offers"], ["dealers", "Dealers"], ["trade", "Trade-ins"],
+  ["actions", "Actions"], ["messages", "Messages"], ["drafts", "Drafts"], ["playbook", "Playbook"], ["settings", "Settings"],
+];
+const TABLE_TITLES = {
+  dealers: "dealer", offers: "offer", trade_offers: "trade-in", messages: "message", tasks: "task", vehicles: "vehicle",
+};
+const MULTILINE = new Set(["notes", "summary", "contacts"]);
+
+let state = null;
+let schema = null;
+let tactics = null;
+let drafts = [];
+const DRAFT_STATUSES = ["draft", "approved", "saved", "sent"];
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const money = (v) => {
+  if (v === "" || v === null || v === undefined) return "";
+  const n = Number(v);
+  return (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+};
+const pct = (v) => (v === null || v === undefined || v === "" ? "" : Number(v).toFixed(1) + "%");
+const by_id = (rows, id) => rows.find((r) => r.id === id);
+const dealer_name = (id) => (by_id(state.dealers, id) || { name: id || "" }).name;
+const vehicle_label = (id) => {
+  const v = by_id(state.vehicles, id);
+  return v ? [v.year, v.make, v.model, v.trim].filter(Boolean).join(" ") : id || "";
+};
+
+async function api(method, path, body) {
+  const options = { method, headers: {} };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const res = await fetch("/api" + path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw { status: res.status, errors: data.errors || ["request failed"] };
+  return data;
+}
+
+async function reload() {
+  [state, drafts] = await Promise.all([api("GET", "/state"), api("GET", "/drafts?body=1")]);
+}
+
+/* ---------- small renderers ---------- */
+
+function citable_tag(level) {
+  const cls = { signed: "good", written: "warn", none: "" }[level] || "";
+  const text = { signed: "signed - citable", written: "written - citable", none: "not citable" }[level] || level;
+  return `<span class="tag ${cls}">${esc(text)}</span>`;
+}
+function msrp_tag(o) {
+  const basis = `<span class="tag ${o.msrp_source === "sticker" ? "good" : ""}">${esc(o.discount_basis)}</span>`;
+  const flag = o.msrp_flag ? ` <span class="tag bad" title="${esc(o.msrp_note)}">MSRP mismatch</span>` : "";
+  return basis + flag;
+}
+function target_tag(status) {
+  const map = {
+    at_or_below_target: ["good", "at or below target"], between: ["warn", "between target and walk-away"],
+    above_walk_away: ["bad", "above walk-away"], no_target: ["", "no target set"],
+  };
+  const [cls, text] = map[status] || ["", status];
+  return `<span class="tag ${cls}">${esc(text)}</span>`;
+}
+function table_html(headers, rows) {
+  if (!rows.length) return '<p class="muted">Nothing here yet.</p>';
+  return `<div class="table_wrap"><table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows
+    .map((cells) => `<tr>${cells.map((c) => `<td${c && c.num ? ' class="num"' : ""}>${c && c.html !== undefined ? c.html : esc(c && c.text !== undefined ? c.text : c)}</td>`).join("")}</tr>`)
+    .join("")}</tbody></table></div>`;
+}
+const num = (text) => ({ num: true, text });
+const raw = (html) => ({ html });
+function row_buttons(table, id) {
+  return `<div class="row_actions"><button data-edit="${table}:${esc(id)}">Edit</button><button class="danger" data-delete="${table}:${esc(id)}">Delete</button></div>`;
+}
+function value_html(v) {
+  if (v === null || v === undefined || v === "") return "";
+  if (Array.isArray(v)) return `<ul>${v.map((x) => `<li>${value_html(x)}</li>`).join("")}</ul>`;
+  if (typeof v === "object") {
+    return `<dl>${Object.entries(v).map(([k, x]) => `<dt class="muted">${esc(k.replace(/_/g, " "))}</dt><dd>${value_html(x)}</dd>`).join("")}</dl>`;
+  }
+  return `<span>${esc(v)}</span>`;
+}
+
+/* ---------- views ---------- */
+
+const views = {
+  overview() {
+    const best = by_id(state.offers, state.best.overall);
+    const r = state.round;
+    const flags = [];
+    if (r.complete) flags.push('<span class="tag good">round complete</span>');
+    if (r.overdue) flags.push('<span class="tag bad">round overdue</span>');
+    const awaiting = r.awaiting_dealers.map(dealer_name).join(", ");
+    const trade = state.trade;
+    return `<h1>Overview</h1>
+    <div class="grid">
+      <div class="card"><div class="muted">Best offer (lowest citable OTD)</div>
+        ${best ? `<div class="big">${money(best.otd_number)}</div><div>${esc(dealer_name(best.dealer_id))} - ${esc(vehicle_label(best.vehicle_id))}</div>
+        <div>${citable_tag(best.citable)} ${target_tag(best.target_status)}</div>
+        <div class="muted">${money(best.discount)} (${pct(best.discount_pct)}) ${esc(best.discount_basis)}</div>${best.msrp_flag ? `<div>${msrp_tag(best)}</div>` : ""}` : '<div class="muted">None yet. Only signed or written itemized offers can be the best offer.</div>'}
+      </div>
+      <div class="card"><div class="muted">Deadline</div><div class="big">${esc(state.config.buyer.deadline || "not set")}</div><div class="muted">Today ${esc(state.today)}</div></div>
+      <div class="card"><div class="muted">Current round</div><div class="big">Round ${esc(r.current)}</div>
+        <div>Due ${esc(r.due || "not set")} ${flags.join(" ")}</div>
+        <div class="muted">${awaiting ? "Awaiting: " + esc(awaiting) : "No dealers outstanding"}</div>
+        <div class="toolbar" style="margin-top:.5rem">${r.current < 4 ? '<button id="advance_round">Advance to round ' + (r.current + 1) + "</button>" : ""}</div>
+      </div>
+      <div class="card"><div class="muted">Trade-in</div>
+        ${trade.best ? `<div class="big">${money(trade.best.amount)}</div><div>${esc(trade.best.source)}</div>
+        <div class="muted">Net cost with best offer: ${money(trade.net_cost_best_offer)}</div>` : '<div class="muted">No trade-in offers recorded.</div>'}
+      </div>
+    </div>
+    <h2>Next actions</h2>${actions_table(state.actions.slice(0, 8))}
+    ${state.actions.length > 8 ? '<p><a href="#/actions">All actions</a></p>' : ""}`;
+  },
+
+  offers() {
+    const ranked = state.offers.filter((o) => o.otd_number !== null && o.otd_number !== undefined).sort((a, b) => a.otd_number - b.otd_number);
+    const rest = state.offers.filter((o) => !ranked.includes(o));
+    const line = (o, i) => [
+      i === null ? "-" : i + 1, dealer_name(o.dealer_id), vehicle_label(o.vehicle_id), num(money(o.otd_number)),
+      num(o.discount === null || o.discount === undefined ? "" : money(o.discount)), num(pct(o.discount_pct)), raw(msrp_tag(o)),
+      raw(citable_tag(o.citable)), raw(target_tag(o.target_status)), o.round, o.date, raw(row_buttons("offers", o.id)),
+    ];
+    return `<h1>Offers</h1>
+    <div class="toolbar"><span class="muted">Ranked by out-the-door price. Discount is MSRP minus OTD, and counts as "vs sticker" only when the MSRP came from the window sticker. Vehicle rank never affects order.</span><span class="spacer"></span><button class="primary" data-add="offers">Add offer</button></div>
+    ${table_html(["#", "Dealer", "Vehicle", "OTD", "Discount", "%", "Basis", "Citable", "Vs target", "Round", "Date", ""], ranked.map((o, i) => line(o, i)))}
+    ${rest.length ? "<h2>Without an OTD</h2>" + table_html(["#", "Dealer", "Vehicle", "OTD", "Discount", "%", "Basis", "Citable", "Vs target", "Round", "Date", ""], rest.map((o) => line(o, null))) : ""}`;
+  },
+
+  dealers() {
+    const cards = state.dealers.map((d) => {
+      const checklist = schema.incentives.map((name) => {
+        const asked = (d.incentives_asked || "").split(";").map((s) => s.trim()).includes(name);
+        const offered = (d.incentives_offered || "").split(";").map((s) => s.trim()).includes(name);
+        const cls = offered ? "good" : asked ? "warn" : "";
+        return `<span class="tag ${cls}">${esc(name.replace(/_/g, " "))}: ${offered ? "offered" : asked ? "asked" : "not asked"}</span>`;
+      }).join("");
+      const contact = [d.email && `<a href="mailto:${esc(d.email)}">${esc(d.email)}</a>`, d.phone && `<a href="tel:${esc(d.phone)}">${esc(d.phone)}</a>`, d.form_url && (/^https?:\/\//i.test(d.form_url) ? `<a href="${esc(d.form_url)}" target="_blank" rel="noopener">web form</a>` : esc(d.form_url))].filter(Boolean).join(" - ");
+      return `<div class="card" id="dealer_${esc(d.id)}">
+        <div class="toolbar"><strong>${esc(d.name)}</strong><span class="tag">${esc(d.status)}</span><span class="muted">${esc(d.city)}</span><span class="spacer"></span>
+          <a class="btn" href="/visit/${encodeURIComponent(d.id)}">Visit mode</a><a class="btn" href="/brief/${encodeURIComponent(d.id)}">Printable brief</a>
+          <button data-edit="dealers:${esc(d.id)}">Edit</button><button class="danger" data-delete="dealers:${esc(d.id)}">Delete</button></div>
+        <div>Prefers ${esc(d.contact_method || "?")}${contact ? " - " + contact : ""}</div>
+        ${d.contacts ? `<div class="muted"><pre class="wrap">${esc(d.contacts)}</pre></div>` : ""}
+        <div class="checklist" style="margin-top:.4rem">${checklist}</div>
+        ${d.notes ? `<p class="muted">${esc(d.notes)}</p>` : ""}
+        ${dealer_drafts_html(d.id)}</div>`;
+    });
+    return `<h1>Dealers</h1><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="dealers">Add dealer</button></div>${cards.join("") || '<p class="muted">No dealers yet.</p>'}`;
+  },
+
+  trade() {
+    const t = state.trade;
+    return `<h1>Trade-ins</h1>
+    <div class="notice">Negotiate the trade-in only after the OTD is locked. Net cost is the best OTD minus the best trade or private-sale value.</div>
+    ${t.best ? `<div class="card"><div class="muted">Best trade value</div><div class="big">${money(t.best.amount)}</div><div>${esc(t.best.source)}</div><div class="muted">Net cost with the best offer: ${money(t.net_cost_best_offer)}</div></div>` : ""}
+    <div class="toolbar"><span class="spacer"></span><button class="primary" data-add="trade_offers">Add trade-in value</button></div>
+    ${table_html(["Kind", "Source", "Dealer", "Amount", "Date", "Expires", "Notes", ""], state.trade_offers.map((t2) => [t2.kind, t2.source, dealer_name(t2.dealer_id), num(money(t2.amount)), t2.date, t2.expiry, t2.notes, raw(row_buttons("trade_offers", t2.id))]))}`;
+  },
+
+  actions() {
+    return `<h1>Next actions</h1>${actions_table(state.actions)}
+    <h2>Tasks</h2><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="tasks">Add task</button></div>
+    ${table_html(["Task", "Dealer", "Due", "Round", "Status", ""], state.tasks.map((k) => [k.title, dealer_name(k.dealer_id), k.due, k.round, raw(`<span class="tag ${k.status === "done" ? "good" : ""}">${esc(k.status)}</span>`), raw(row_buttons("tasks", k.id))]))}`;
+  },
+
+  messages() {
+    const sorted = [...state.messages].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    return `<h1>Messages</h1><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="messages">Add message</button></div>
+    ${table_html(["Date", "Dealer", "Dir", "Channel", "Round", "Subject", "Summary", ""], sorted.map((m) => [m.date, dealer_name(m.dealer_id), m.direction, m.channel, m.round, m.subject, m.summary, raw(row_buttons("messages", m.id))]))}`;
+  },
+
+  drafts() {
+    const dealers_known = new Set(state.dealers.map((d) => d.id));
+    const rounds = [...new Set(drafts.map((x) => x.round))].sort();
+    const section = (round) => {
+      const in_round = drafts.filter((x) => x.round === round);
+      const keys = [...new Set(in_round.map((x) => x.dealer_id || x.dealer || "(no dealer)"))];
+      return `<h2>Round ${esc(round)}</h2>${keys.map((key) => `<h3>${esc(dealers_known.has(key) ? dealer_name(key) : key)}</h3>${in_round.filter((x) => (x.dealer_id || x.dealer || "(no dealer)") === key).map(draft_card).join("")}`).join("")}`;
+    };
+    return `<h1>Drafts</h1>
+    <div class="toolbar"><span class="muted">Files in the workspace drafts folder. Edit the text in your editor; status and new drafts are managed here.</span><span class="spacer"></span>
+      <select id="new_draft_dealer"><option value="">Dealer...</option>${state.dealers.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select>
+      <button class="primary" id="new_draft">New draft for current round</button></div>
+    <div id="drafts_errors"></div>
+    ${rounds.map(section).join("") || '<p class="muted">No drafts yet.</p>'}`;
+  },
+
+  playbook() {
+    if (!tactics) return "<h1>Playbook</h1><p>Loading...</p>";
+    const block = (title, text) => (text ? `<p><strong>${esc(title)}:</strong> ${esc(text)}</p>` : "");
+    const script = (s) => `<details class="card"><summary><strong>${esc(s.title || `Round ${s.round}`)}</strong></summary>
+      ${block("Goal", s.goal)}${block("If they call you", s.opener_incoming)}${block("If you call them back", s.opener_callback)}${block("The ask", s.the_ask)}
+      ${(s.replies || []).length ? `<p><strong>If they say:</strong></p><ul>${s.replies.map((r) => `<li><span class="muted">${esc(r.when)}</span><br>${esc(r.say)}</li>`).join("")}</ul>` : ""}
+      ${block("If they keep pushing", s.if_they_keep_pushing)}${block("Close", s.close)}</details>`;
+    const tactic = (t) => `<details class="card"><summary><strong>${esc(t.name)}</strong></summary>
+      <p class="muted">${esc(t.what_they_do)}</p><ul>${(t.replies || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>`;
+    return `<h1>Playbook</h1>
+    ${tactics.call_rules ? `<div class="notice"><strong>Rules for every call:</strong> ${esc(tactics.call_rules)}</div>` : ""}
+    <h2>Phone scripts</h2><p class="muted">Goal: get the dealer to commit to written email and an itemized OTD without a visit.</p>
+    ${(tactics.phone_scripts || []).map(script).join("") || '<p class="muted">No phone scripts in carshop/data/tactics.json yet.</p>'}
+    <h2>Tactic cards</h2>
+    ${(tactics.tactics || []).map(tactic).join("") || '<p class="muted">No tactic cards in carshop/data/tactics.json yet.</p>'}`;
+  },
+
+  settings() {
+    const c = state.config;
+    const section = (name) => `<div class="card"><h2 style="margin-top:0">${esc(name)}</h2><div class="form_grid">${Object.keys(schema.config[name]).map((key) => setting_input(name, key, c[name][key])).join("")}</div></div>`;
+    return `<h1>Settings</h1>
+    <form id="settings_form"><div id="settings_errors"></div>${section("buyer")}${section("preferences")}${section("rounds")}
+    <button class="primary" type="submit">Save settings</button> <span id="settings_saved" class="muted"></span></form>
+    <h2>Vehicles</h2><div class="toolbar"><span class="muted">Target and walk-away OTD drive the colors on the offers page.</span><span class="spacer"></span><button class="primary" data-add="vehicles">Add vehicle</button></div>
+    ${table_html(["Id", "Vehicle", "Rank", "Base MSRP", "Target OTD", "Walk-away OTD", ""], state.vehicles.map((v) => [v.id, vehicle_label(v.id), v.rank, num(money(v.base_msrp)), num(money(v.target_otd)), num(money(v.walk_away_otd)), raw(row_buttons("vehicles", v.id))]))}
+    <h2>Export</h2><p><a class="btn" href="/api/export.zip">Download all tables as CSV (zip)</a></p>`;
+  },
+};
+
+function status_select(path, status) {
+  return `<select data-draft_status="${esc(path)}">${DRAFT_STATUSES.map((s) => `<option ${s === status ? "selected" : ""}>${s}</option>`).join("")}</select>`;
+}
+
+const DRAFT_KIND_TITLES = { phone_script: "Phone script", web_form: "Web form" };
+
+function draft_card(x) {
+  const problems = (x.errors || []).length ? `<div class="errors"><ul>${x.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : "";
+  const email = x.kind === "email";
+  const web_form = x.kind === "web_form";
+  const title = email ? x.subject || "(no subject)" : DRAFT_KIND_TITLES[x.kind] || x.kind;
+  // The server validates form_url, but a bad file is still listed with its errors, so only link http(s).
+  const link = web_form && /^https?:\/\//i.test(x.form_url || "") ? `<a href="${esc(x.form_url)}" target="_blank" rel="noopener noreferrer">Open the dealer's form</a>` : "";
+  const form_facts = web_form ? `<div class="muted">${esc([x.vehicle, x.vin].filter(Boolean).join(" - "))}</div>` : "";
+  const copy = web_form ? `<button type="button" data-copy_draft="${esc(x.path)}">Copy text</button>` : "";
+  return `<details class="card"><summary><strong>${esc(title)}</strong> <span class="tag">${esc(x.status)}</span>
+    <span class="muted">${esc(x.path)}</span></summary>
+    <div class="toolbar">Status ${status_select(x.path, x.status)} ${link} ${copy}</div>
+    ${form_facts}
+    ${email ? `<div class="muted">To: ${esc((x.to || []).join(", ") || "(reply in thread)")}${x.reply_to !== "" ? " - replying to mail " + esc(x.reply_to) : ""}</div>` : ""}
+    ${problems}<pre class="wrap">${esc(x.body)}</pre></details>`;
+}
+
+function dealer_drafts_html(dealer_id) {
+  const mine = drafts.filter((x) => x.dealer_id === dealer_id);
+  if (!mine.length) return "";
+  return `<div style="margin-top:.4rem"><span class="muted">Drafts:</span> ${mine.map((x) => `<a href="#/drafts" class="tag">round ${esc(x.round)}: ${esc(x.status)}</a>`).join(" ")}</div>`;
+}
+
+function actions_table(actions) {
+  const rows = actions.map((a) => [a.round, dealer_name(a.dealer_id), a.kind.replace(/_/g, " "), a.text]);
+  return table_html(["Round", "Dealer", "Kind", "What to do"], rows);
+}
+
+function setting_input(section, key, value) {
+  const spec = schema.config[section][key];
+  const name = `${section}.${key}`;
+  const label = key.replace(/_/g, " ");
+  if (spec.kind === "list") {
+    const chosen = new Set(Array.isArray(value) ? value : []);
+    return `<div class="field"><label>${esc(label)}</label>${spec.choices.map((ch) => `<label style="display:inline-block;margin-right:.7rem;color:inherit"><input type="checkbox" style="width:auto" data-list="${name}" value="${esc(ch)}" ${chosen.has(ch) ? "checked" : ""}> ${esc(ch.replace(/_/g, " "))}</label>`).join("")}</div>`;
+  }
+  if (spec.kind === "yesno") {
+    return `<div class="field"><label>${esc(label)}</label><select name="${name}"><option value="yes" ${value === "yes" ? "selected" : ""}>yes</option><option value="no" ${value === "no" ? "selected" : ""}>no</option></select></div>`;
+  }
+  const type = spec.kind === "date" ? "date" : "text";
+  return `<div class="field"><label>${esc(label)}</label><input type="${type}" name="${name}" value="${esc(value)}"></div>`;
+}
+
+/* ---------- row forms ---------- */
+
+function field_input(col, value) {
+  const label = col.name.replace(/_/g, " ") + (col.required ? " *" : "");
+  const name = esc(col.name);
+  let control;
+  if (col.kind === "choice") {
+    control = `<select name="${name}"><option value=""></option>${col.choices.map((ch) => `<option value="${esc(ch)}" ${ch === value ? "selected" : ""}>${esc(ch)}</option>`).join("")}</select>`;
+  } else if (col.kind === "yesno") {
+    control = `<select name="${name}"><option value=""></option><option value="yes" ${value === "yes" ? "selected" : ""}>yes</option><option value="no" ${value === "no" ? "selected" : ""}>no</option></select>`;
+  } else if (col.kind === "ref_dealer") {
+    control = `<select name="${name}"><option value=""></option>${state.dealers.map((d) => `<option value="${esc(d.id)}" ${d.id === value ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>`;
+  } else if (col.kind === "ref_vehicle") {
+    control = `<select name="${name}"><option value=""></option>${state.vehicles.map((v) => `<option value="${esc(v.id)}" ${v.id === value ? "selected" : ""}>${esc(vehicle_label(v.id))}</option>`).join("")}</select>`;
+  } else if (col.kind === "date") {
+    control = `<input type="date" name="${name}" value="${esc(value)}">`;
+  } else if (MULTILINE.has(col.name)) {
+    control = `<textarea name="${name}" rows="3">${esc(value)}</textarea>`;
+  } else {
+    const hint = col.kind === "list" ? ' placeholder="a; b; c"' : "";
+    control = `<input type="text" name="${name}" value="${esc(value)}"${hint}>`;
+  }
+  return `<div class="field"><label>${esc(label)}</label>${control}</div>`;
+}
+
+function show_errors(target, errors) {
+  target.innerHTML = errors && errors.length ? `<div class="errors"><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : "";
+}
+
+function open_row_form(table, row_id) {
+  const cols = schema.tables[table].columns;
+  const existing = row_id ? by_id(state[table], row_id) : null;
+  const root = document.getElementById("dialog_root");
+  const fields = cols
+    .filter((c) => !(c.name === "id" && !existing && table !== "vehicles"))
+    .map((c) => (c.name === "id" && existing ? `<div class="field"><label>id</label><input type="text" value="${esc(row_id)}" disabled></div>` : field_input(c, existing ? existing[c.name] : "")))
+    .join("");
+  root.innerHTML = `<div class="modal"><div class="card"><h2 style="margin-top:0">${existing ? "Edit" : "Add"} ${TABLE_TITLES[table]}</h2>
+    <form id="row_form"><div id="form_errors"></div><div class="form_grid">${fields}</div>
+    <div class="toolbar"><button class="primary" type="submit">Save</button><button type="button" id="cancel_form">Cancel</button></div></form></div></div>`;
+  const form = document.getElementById("row_form");
+  document.getElementById("cancel_form").onclick = close_dialog;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const body = {};
+    for (const el of form.elements) if (el.name) body[el.name] = el.value;
+    if (!existing && !body.id) delete body.id;
+    try {
+      if (existing) await api("PATCH", `/${table}/${encodeURIComponent(row_id)}`, body);
+      else await api("POST", `/${table}`, body);
+      close_dialog();
+      await refresh();
+    } catch (err) {
+      show_errors(document.getElementById("form_errors"), err.errors || [String(err)]);
+    }
+  };
+}
+function close_dialog() { document.getElementById("dialog_root").innerHTML = ""; }
+
+/* ---------- wiring ---------- */
+
+function current_view() {
+  const name = (location.hash.replace(/^#\//, "") || "overview").split("/")[0];
+  return views[name] ? name : "overview";
+}
+
+function render() {
+  const view = current_view();
+  document.getElementById("nav").innerHTML = NAV.map(([id, label]) => `<a href="#/${id}" class="${id === view ? "active" : ""}">${label}</a>`).join("");
+  document.getElementById("main").innerHTML = views[view]();
+  const anchor = location.hash.split("/")[2];
+  if (anchor) document.getElementById(anchor)?.scrollIntoView();
+}
+
+async function refresh() {
+  await reload();
+  render();
+}
+
+document.addEventListener("change", async (event) => {
+  const path = event.target.dataset?.draft_status;
+  if (!path) return;
+  try { await api("PATCH", `/drafts/${path.split("/").map(encodeURIComponent).join("/")}`, { status: event.target.value }); await refresh(); }
+  catch (err) { alert((err.errors || [String(err)]).join("\n")); await refresh(); }
+});
+
+document.addEventListener("click", async (event) => {
+  const target = event.target.closest("button");
+  if (!target) return;
+  if (target.id === "new_draft") {
+    const dealer_id = document.getElementById("new_draft_dealer").value;
+    if (!dealer_id) { show_errors(document.getElementById("drafts_errors"), ["Pick a dealer first."]); return; }
+    try { await api("POST", "/drafts", { dealer_id }); await refresh(); }
+    catch (err) { show_errors(document.getElementById("drafts_errors"), err.errors || [String(err)]); }
+  } else if (target.dataset.copy_draft) {
+    const found = drafts.find((x) => x.path === target.dataset.copy_draft);
+    try { await navigator.clipboard.writeText((found?.body || "").trim()); target.textContent = "Copied"; }
+    catch (err) { alert("Could not copy: select the text below and copy it by hand."); }
+  } else if (target.dataset.add) open_row_form(target.dataset.add, null);
+  else if (target.dataset.edit) { const [t, id] = target.dataset.edit.split(":"); open_row_form(t, id); }
+  else if (target.dataset.delete) {
+    const [t, id] = target.dataset.delete.split(":");
+    if (!confirm(`Delete this ${TABLE_TITLES[t]} (${id})?`)) return;
+    try { await api("DELETE", `/${t}/${encodeURIComponent(id)}`); await refresh(); }
+    catch (err) { alert((err.errors || [String(err)]).join("\n")); }
+  } else if (target.id === "advance_round") {
+    try { await api("PUT", "/config", { "rounds.current": state.round.current + 1 }); await refresh(); }
+    catch (err) { alert((err.errors || [String(err)]).join("\n")); }
+  }
+});
+
+document.addEventListener("submit", async (event) => {
+  if (event.target.id !== "settings_form") return;
+  event.preventDefault();
+  const body = {};
+  for (const el of event.target.elements) {
+    if (el.dataset.list) { body[el.dataset.list] ??= []; if (el.checked) body[el.dataset.list].push(el.value); }
+    else if (el.name) body[el.name] = el.value;
+  }
+  try {
+    await api("PUT", "/config", body);
+    await refresh();
+    document.getElementById("settings_saved").textContent = "Saved.";
+  } catch (err) {
+    show_errors(document.getElementById("settings_errors"), err.errors || [String(err)]);
+  }
+});
+
+window.addEventListener("hashchange", () => { if (state) render(); });
+
+(async function start() {
+  try {
+    [schema, tactics] = await Promise.all([api("GET", "/schema"), api("GET", "/tactics")]);
+    await refresh();
+  } catch (err) {
+    document.getElementById("main").innerHTML = `<div class="notice bad">Could not load data: ${esc((err.errors || [String(err)]).join("; "))}</div>`;
+  }
+})();
