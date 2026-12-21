@@ -183,6 +183,14 @@ def _route_api(ws: Workspace, method: str, parts: list[str], query: dict, body) 
             raise
         except ValueError as exc:
             raise ValidationError([str(exc)]) from None
+    if head == "verdict" and len(parts) == 2 and method == "POST":
+        words = export.load_tactics_data()["visit_lines"]
+        try:
+            return _json(analysis.visit_decision(ws, parts[1], _require_object(body), words))
+        except ValidationError:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise ValidationError([str(exc)]) from None
     if head == "drafts":
         return _route_drafts(ws, method, parts, query, body)
     if head in TABLES:

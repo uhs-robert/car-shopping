@@ -6,6 +6,7 @@ and never changes which offer is best.
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import date
 
@@ -17,6 +18,11 @@ CITABLE_WRITTEN = "written"  # itemized written OTD on an accepted payment metho
 CITABLE_NONE = "none"  # estimates and advertised prices are never cited
 
 FOLLOW_UP_AFTER_DAYS = 3
+
+# The page writes this into the notes of a quote whose lines it copied off a new sheet at the desk.
+NEW_SHEET_NOTE = "on the buyer's order at the visit"
+# Quoted lines are rounded by dealers, so sums this close to the total count as adding up.
+ROUNDING_SLACK = 1.0
 
 # Line categories for the line-item checker. Amounts are always entered positive;
 # incentives and discounts are subtracted when the OTD is recalculated.
@@ -467,6 +473,379 @@ def check_line_items_for_offer(ws: Workspace, offer_id: str, paperwork: list[dic
         if offer["id"] == offer_id:
             return check_line_items(offer, paperwork)
     raise KeyError(offer_id)
+
+
+# --- the visit ---------------------------------------------------------------
+
+
+def quote_total(offer: dict | None) -> float | None:
+    if offer is None:
+        return None
+    total = to_number(offer.get("otd"))
+    if total is not None:
+        return total
+    lines = quote_lines(offer)
+    return lines_total(lines) if lines else None
+
+
+def is_itemized(offer: dict | None) -> bool:
+    """Whether the quoted lines add up to the quoted total. A partial list counts as no list, since
+    confirming it would leave the rest of the price unchecked."""
+    if offer is None:
+        return False
+    lines = quote_lines(offer)
+    return bool(lines) and abs(lines_total(lines) - quote_total(offer)) < ROUNDING_SLACK
+
+
+def is_written_quote(offer: dict) -> bool:
+    """A price a visit can be checked against. A price said out loud is saved as an estimate, and an
+    estimate or an advertised price is nothing they can be held to."""
+    return quote_total(offer) is not None and offer.get("otd_kind") not in ("estimate", "advertised")
+
+
+def default_quote(offers: list[dict]) -> dict | None:
+    """The offer a visit is checked against: the latest itemized one, else the latest written one."""
+    written = [o for o in offers if is_written_quote(o)]
+    pool = [o for o in written if o.get("otd_kind") == "itemized"] or written
+    # The sort is stable, so offers of one date keep their row order and the later row wins.
+    return sorted(pool, key=lambda o: o.get("date") or "")[-1] if pool else None
+
+
+def dollars(amount: float) -> str:
+    text = f"{abs(amount):,.2f}".removesuffix(".00")
+    return f"-${text}" if amount < 0 else f"${text}"
+
+
+def _signed(category: str, amount: float) -> float:
+    return -amount if category in _SUBTRACTED else amount
+
+
+def _paperwork_rows(raw: list) -> list[dict]:
+    """Validate {category, label, amount, extra}. An amount of None is a line not checked yet."""
+    rows = []
+    for line in raw:
+        if not isinstance(line, dict) or line.get("category") not in LINE_CATEGORIES:
+            raise ValueError(f"every line needs a category, one of {', '.join(LINE_CATEGORIES)}")
+        amount = line.get("amount")
+        if amount is not None:
+            amount = float(amount)
+            if not math.isfinite(amount):
+                raise ValueError("line amounts must be numbers")
+        rows.append(
+            {
+                "category": line["category"],
+                "label": str(line.get("label", "")).strip(),
+                "amount": amount,
+                "extra": bool(line.get("extra")),
+            }
+        )
+    return rows
+
+
+def _pair_lines(quote: list[dict], rows: list[dict]) -> list[dict | None]:
+    """The quoted line each paperwork row confirms, or None for a row that is extra.
+
+    Lines sharing a label pair by equal amount before order, since paper may list them the other way
+    round from the quote.
+    """
+    unmatched: dict[tuple[str, str], list[dict]] = {}
+    for item in quote:
+        unmatched.setdefault((item["category"], _norm(item["label"])), []).append(item)
+    pairs: list[dict | None] = [None] * len(rows)
+    for equal_only in (True, False):
+        for index, row in enumerate(rows):
+            if row["extra"] or pairs[index] is not None:
+                continue
+            candidates = unmatched.get((row["category"], _norm(row["label"])), [])
+            for position, item in enumerate(candidates):
+                amount = row["amount"]
+                if not equal_only or (amount is not None and abs(item["amount"] - amount) <= 0.005):
+                    pairs[index] = candidates.pop(position)
+                    break
+    return pairs
+
+
+def _is_worse(row: dict, quoted: dict | None) -> bool:
+    """Whether a checked line costs the buyer more than the quote did."""
+    before = _signed(row["category"], quoted["amount"]) if quoted else 0
+    return _signed(row["category"], row["amount"]) > before + 0.005
+
+
+def visit_verdict(
+    offer: dict | None,
+    paperwork: list,
+    *,
+    words: dict[str, str],
+    target: float | None = None,
+    walk_away: float | None = None,
+    beat: float | None = None,
+    own_quote: list | None = None,
+    every_line: bool = False,
+    spoken: float | None = None,
+    pushed: bool = False,
+    refused: bool = False,
+    exclude_add_ons: bool = True,
+    new_total: float | None = None,
+) -> dict:
+    """Sign, counter, your call or leave, and the one line to say about it.
+
+    `offer` is the written quote and `beat` the best competing written price. `paperwork` rows are
+    what the buyer has confirmed on the dealer's paper. A quote that is only a total has no lines to
+    confirm: the buyer copies them in, says `every_line`, and once they reach the total the caller
+    gets them back as `adopted` and passes them as `own_quote` from then on.
+
+    `new_total` is a new price on paper that is not saved yet. It says nothing about which lines
+    moved, so it is judged like a total-only quote and `offer` stays the written quote until the
+    copied lines reach it.
+
+    The salesperson may read the result, so no wording in it names or hints at target or walk-away.
+    """
+    rows = _paperwork_rows(paperwork)
+    written = new_total if new_total is not None else quote_total(offer)
+    quote = quote_lines(offer) if new_total is None and is_itemized(offer) else None
+    if new_total is None and quote is None and own_quote and written is not None:
+        own = _paperwork_rows(own_quote)
+        if all(line["amount"] is not None for line in own):
+            listed = sum(_signed(line["category"], line["amount"]) for line in own)
+            quote = own if abs(listed - written) < ROUNDING_SLACK else None
+
+    # What the paperwork rows add up to, which is all there is to go on when the quote has no lines.
+    listed = round(sum(_signed(r["category"], r["amount"]) for r in rows if r["amount"] is not None), 2)
+    adopted = None
+    if quote is None and every_line and written is not None and rows:
+        if all(r["amount"] is not None for r in rows) and abs(listed - written) < ROUNDING_SLACK:
+            adopted = [{k: r[k] for k in ("category", "label", "amount")} for r in rows]
+            quote = adopted
+            rows = [{**r, "extra": False} for r in rows]
+
+    pairs = _pair_lines(quote or [], rows)
+    bad_rows, added, add_on_quoted, missing = [], 0.0, False, []
+    total = written
+    for index, (row, quoted) in enumerate(zip(rows, pairs, strict=True)):
+        if row["amount"] is None:
+            continue
+        if quote is not None:
+            worse = _is_worse(row, quoted)
+            before = _signed(row["category"], quoted["amount"]) if quoted else 0
+            total += _signed(row["category"], row["amount"]) - before
+        else:
+            worse = False
+        if worse:
+            added += _signed(row["category"], row["amount"]) - before
+            if row["category"] == "incentive" and quoted:
+                missing.append(quoted["amount"] - row["amount"])
+        unwanted = exclude_add_ons and row["category"] == "add_on" and row["amount"] > 0.005
+        add_on_quoted = add_on_quoted or (unwanted and not worse)
+        if worse or unwanted:
+            bad_rows.append(index)
+    total = None if total is None else round(total, 2)
+    unchecked = sum(r["amount"] is None for r in rows)
+    # Its lines came from the sheet itself, so they add up to a total but were never checked against a quote.
+    new_sheet = new_total is None and offer is not None and NEW_SHEET_NOTE in (offer.get("notes") or "")
+    # An unticked line may be a discount, so the lines ticked so far can overshoot a correct total.
+    over_total = (
+        quote is None
+        and every_line
+        and not unchecked
+        and written is not None
+        and listed - written >= ROUNDING_SLACK
+    )
+    if quote is not None:
+        confirmed = [q for r, q in zip(rows, pairs, strict=True) if q and r["amount"] is not None]
+        unchecked = len(quote) - len(confirmed)
+
+    push_line = words["push_no_rival"] if beat is None else words["push"].format(beat=dollars(beat))
+
+    def verdict(code: str, cls: str, word: str, why: str, line: str) -> dict:
+        return {
+            "code": code,
+            "cls": cls,
+            "word": word,
+            "why": why,
+            "line": line,
+            "push_line": push_line,
+            "bad_rows": bad_rows,
+            "unchecked": unchecked,
+            "itemized": quote is not None,
+            "new_sheet": new_sheet,
+            "unsettled": bool(bad_rows) or over_total,
+            "adopted": adopted,
+            "total": total,
+            "limits": {
+                "latest": spoken if spoken is not None else total,
+                "latest_kind": "spoken"
+                if spoken is not None
+                else "quoted"
+                if total == quote_total(offer)
+                else "paperwork",
+                "quote": quote_total(offer),
+                "target": target,
+                "beat": beat,
+                "walk_away": walk_away,
+            },
+        }
+
+    # The first rule that applies wins: paper that must not be signed outranks anything about price.
+    if (bad_rows or over_total) and refused:
+        why = "They won't fix the paperwork."
+        return verdict("wont_fix", "leave", "LEAVE", why, words["wont_fix"])
+    if over_total:
+        compared = "the quote" if new_total is None else "their new price"
+        why = f"Their lines add up to {dollars(listed - written)} more than {compared}."
+        line = words["over_total" if new_total is None else "over_new_total"]
+        return verdict("over_total", "counter", "DON'T SIGN", why, line)
+    latest_price = spoken if spoken is not None else total
+    if walk_away is not None and latest_price is not None and latest_price > walk_away + 0.005:
+        return verdict("too_high", "leave", "LEAVE", "This price is too high.", words["too_high"])
+    if bad_rows:
+        line = words["mismatch"]
+        if add_on_quoted and added <= 0:
+            why, line = "There are add-ons on it.", words["add_ons"]
+        elif missing and len(missing) == len(bad_rows):
+            why = f"A {dollars(sum(missing))} discount is missing."
+        elif added > 0:
+            why = f"They added {dollars(added)}."
+            only = rows[bad_rows[0]]
+            if len(bad_rows) == 1 and pairs[bad_rows[0]] is None:
+                line = words["added_one"].format(label=only["label"])
+        else:
+            why, line = "There are add-ons on it.", words["add_ons"]
+        return verdict("mismatch", "counter", "DON'T SIGN", why, line)
+    if spoken is not None:
+        if beat is not None and spoken >= beat - 0.005:
+            why = f"{dollars(spoken)} doesn't beat the other written price."
+            return verdict("spoken_no_beat", "leave", "LEAVE", why, words["email_it"])
+        why = f"{dollars(spoken)} is only spoken so far."
+        line = words["put_in_writing"].format(price=dollars(spoken))
+        return verdict("spoken", "", "GET IT IN WRITING", why, line)
+    if written is None:
+        why = "There is no written price from them yet."
+        return verdict("no_quote", "", "GET IT IN WRITING", why, words["no_quote"])
+    if quote is None:
+        if unchecked:
+            why = f"{unchecked} {'line' if unchecked == 1 else 'lines'} left to check."
+        elif new_total is not None and listed <= 0:
+            # Carried fees and discounts alone can sum below zero, which reads as nonsense.
+            why = f"Copy every line of their new price: {dollars(written)}."
+        elif not rows:
+            why = f"Their quote is only a total: {dollars(written)}."
+        elif listed > written:
+            why = f"{dollars(listed - written)} over their total so far. Any rebate to add?"
+        else:
+            why = f"{dollars(listed)} of {dollars(written)} listed so far."
+        return verdict("every_line", "", "GET EVERY LINE", why, words["every_line"])
+    if unchecked:
+        word = "CHECK EVERY LINE" if unchecked == len(quote) else "KEEP CHECKING"
+        why = f"{unchecked} {'line' if unchecked == 1 else 'lines'} left to check."
+        return verdict("unchecked", "", word, why, words["read"])
+    if beat is not None:
+        worth_pushing = total >= beat - 0.005
+    else:
+        worth_pushing = target is None or total > target + 0.005
+    if worth_pushing and not pushed:
+        if beat is None:
+            why = "No other written price yet."
+        elif total - beat < 0.005:
+            why = "The other written price is the same."
+        else:
+            why = f"The other written price is {dollars(total - beat)} lower."
+        return verdict("push", "counter", "PUSH ONCE", why, push_line)
+    if beat is not None and total >= beat - 0.005:
+        why = "They didn't beat the other written price."
+        return verdict("no_beat", "leave", "LEAVE", why, words["email_it"])
+    if target is None or total > target + 0.005:
+        compared = "There's no other price to compare." if beat is None else "It beats the other price."
+        return verdict("your_call", "call", "YOUR CALL", f"{compared} Look at my limits.", words["think"])
+    if new_sheet:
+        why = "Every line adds up to their new total and the price is right."
+        return verdict("sign", "sign", "OK TO SIGN", why, words["sign_new_sheet"])
+    why = "Every line matches and the price is right."
+    return verdict("sign", "sign", "OK TO SIGN", why, words["sign"])
+
+
+def offer_fields(lines: list[dict]) -> dict:
+    """Offer columns holding lines copied from paper. An offer has one sale price and one tax, so
+    several rows of either are added up."""
+
+    def amounts(category: str) -> list[float]:
+        return [line["amount"] for line in lines if line["category"] == category]
+
+    def summed(category: str) -> str:
+        return f"{sum(amounts(category)):.2f}" if amounts(category) else ""
+
+    def joined(category: str) -> str:
+        return "; ".join(
+            f"{re.sub(r'[;:]+', ' ', line['label'])}:{line['amount']:.2f}"
+            for line in lines
+            if line["category"] == category and line["amount"]
+        )
+
+    return {
+        "sale_price": summed("price"),
+        "tax": summed("tax"),
+        "fees": joined("fee"),
+        "add_ons": joined("add_on"),
+        "incentives": joined("incentive"),
+    }
+
+
+def visit_vehicle(state: dict, dealer: dict, offer: dict | None) -> dict | None:
+    """The quoted vehicle; with no quote, one of the dealer's make, else the first configured."""
+    if offer is not None:
+        quoted = next((v for v in state["vehicles"] if v["id"] == offer.get("vehicle_id")), None)
+        if quoted:
+            return quoted
+    of_make = [v for v in state["vehicles"] if str(v["make"]).lower() in dealer["name"].lower()]
+    return next(iter(of_make or state["vehicles"]), None)
+
+
+def visit_decision(ws: Workspace, dealer_id: str, request: dict, words: dict[str, str]) -> dict:
+    """Server entry point: judge the visit state the phone holds against the workspace's prices.
+
+    `request` keys: offer_id (the written quote, empty when there is none), paperwork, own_quote,
+    every_line, spoken, pushed, refused, and new_total while a new price is being copied. Once those
+    lines reach it, the answer carries `new_offer`, the columns to save it with.
+    """
+    state = build_state(ws)
+    dealer = next((d for d in state["dealers"] if d["id"] == dealer_id), None)
+    if dealer is None:
+        raise KeyError(dealer_id)
+    offer_id = request.get("offer_id") or ""
+    offer = next((o for o in state["offers"] if o["id"] == offer_id and o["dealer_id"] == dealer_id), None)
+    if offer_id and (offer is None or not is_written_quote(offer)):
+        raise KeyError(offer_id)
+    paperwork, own_quote = request.get("paperwork", []), request.get("own_quote") or []
+    if not isinstance(paperwork, list) or not isinstance(own_quote, list):
+        raise ValueError("paperwork and own_quote must be lists of {category, label, amount}")
+
+    def price(key: str) -> float | None:
+        if request.get(key) in (None, ""):
+            return None
+        value = float(request[key])
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{key} must be a positive number")
+        return value
+
+    vehicle = visit_vehicle(state, dealer, offer) or {}
+    rival = best_competing_citable(state, dealer_id, vehicle.get("id", ""))
+    result = visit_verdict(
+        offer,
+        paperwork,
+        words=words,
+        target=to_number(vehicle.get("target_otd")),
+        walk_away=to_number(vehicle.get("walk_away_otd")),
+        beat=rival["otd_number"] if rival else None,
+        own_quote=own_quote,
+        every_line=bool(request.get("every_line")),
+        spoken=price("spoken"),
+        pushed=bool(request.get("pushed")),
+        refused=bool(request.get("refused")),
+        exclude_add_ons=state["config"]["preferences"].get("exclude_add_ons", "yes") == "yes",
+        new_total=price("new_total"),
+    )
+    if price("new_total") is not None and result["adopted"]:
+        result["new_offer"] = offer_fields(result["adopted"])
+    return result
 
 
 def incentive_checklist(dealer: dict) -> list[dict]:

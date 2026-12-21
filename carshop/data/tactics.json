@@ -359,5 +359,248 @@
       ],
       "before_leaving": "Before I go, please email me that number as a buyer's order for this VIN, with every line shown."
     }
+  ],
+  "visit_lines": {
+    "arrive": "Please show me the buyer's order for this car.",
+    "read": "Give me a minute to read this.",
+    "matches": "Thanks. I'd like to drive the car next.",
+    "drive": "I'd like to drive this exact car.",
+    "push": "I have a written price of {beat} on a comparable car. Can you beat it today?",
+    "push_no_rival": "What's the lowest total you can put in writing?",
+    "every_line": "Please show me every line, with its price.",
+    "over_total": "This is more than your quote. Please fix it.",
+    "over_new_total": "These lines add up to more than your price. Please fix it.",
+    "added_one": "{label} wasn't in your quote. Please take it off.",
+    "mismatch": "This doesn't match your quote. Please fix these lines.",
+    "add_ons": "I'm not paying for add-ons. Please take them off.",
+    "wont_fix": "Before I go, please email me the buyer's order without it.",
+    "too_high": "I appreciate it, but I'm going to go. Thanks for your time.",
+    "email_it": "Before I go, please email me that number as a buyer's order.",
+    "put_in_writing": "Please put {price} on the buyer's order.",
+    "no_quote": "Please show me every line, with its price.",
+    "think": "Give me a minute to think about it.",
+    "sign": "This matches. I'm ready to sign this, with no extras.",
+    "sign_new_sheet": "This adds up to the new total. I'm ready to sign it.",
+    "goodbye": "I appreciate it. Thanks for your time."
+  },
+  "visit_replies": [
+    {
+      "they": "What monthly payment works for you?",
+      "say": "I only look at the out-the-door price.",
+      "also": "Price first. Everything else after.",
+      "why": "A payment can hide a longer loan or extra fees.",
+      "tactics": [
+        "Payment steering"
+      ],
+      "first": true
+    },
+    {
+      "they": "Cash or financing?",
+      "say": "Let's agree on the price first.",
+      "also": "I'd like the price both ways, in writing.",
+      "why": "How you pay changes what they offer. Keep it to yourself until the price is in writing.",
+      "tactics": [
+        "Payment steering"
+      ],
+      "first": true
+    },
+    {
+      "they": "That fee is standard.",
+      "say": "It wasn't in your quote. Please take it off.",
+      "also": "Then take the same amount off the price.",
+      "why": "If the fee can't move, the price can.",
+      "tactics": [
+        "Doc fee offset"
+      ],
+      "first": true
+    },
+    {
+      "they": "The add-ons are already on the car.",
+      "say": "I'm not paying for add-ons. Please take them off.",
+      "also": "Or show me a car without them.",
+      "why": "They were put on without you asking.",
+      "tactics": [
+        "Pre-installed add-ons"
+      ],
+      "first": true
+    },
+    {
+      "they": "That quote was only an estimate.",
+      "say": "Which line changed?",
+      "also": "I'll buy at the written price, or I'll leave.",
+      "why": "Also for: the quote was a mistake, an email isn't a contract, we lose money at that price.",
+      "tactics": [
+        "\"That quote was just an estimate\"",
+        "\"That price was a mistake\"",
+        "A new number at the desk (retrade)"
+      ],
+      "first": true
+    },
+    {
+      "they": "Let me ask my manager.",
+      "say": "Sure. Please bring back one final number, in writing.",
+      "also": "I have to leave on time today.",
+      "why": "The trips back and forth are meant to wear you down.",
+      "tactics": [
+        "Manager back-and-forth"
+      ],
+      "first": true
+    },
+    {
+      "they": "This price is only good today.",
+      "say": "If it's real, please put it in writing.",
+      "also": "If this car sells, I'll look at another one.",
+      "why": "The rush is the point. Written offers can carry an expiry date.",
+      "tactics": [
+        "Today-only pressure"
+      ],
+      "first": true
+    },
+    {
+      "they": "If you leave, the price is gone.",
+      "say": "I understand. Please email me your best number.",
+      "also": "Nothing is signed, so I'm happy to go.",
+      "why": "Leaving is your strongest move.",
+      "tactics": [
+        "Today-only pressure"
+      ],
+      "first": true
+    },
+    {
+      "they": "We can't match that.",
+      "say": "What's the closest you can put in writing?",
+      "also": "Then I'll keep looking. Thanks for trying.",
+      "why": "Say it once, then stay quiet.",
+      "tactics": [],
+      "first": false
+    },
+    {
+      "they": "Who gave you that number?",
+      "say": "I keep every dealer's quote private. Yours too.",
+      "also": "It's a written price on a comparable car.",
+      "why": "Never name the other dealer.",
+      "tactics": [],
+      "first": false
+    },
+    {
+      "they": "We can't put that in writing.",
+      "say": "I only decide from a written number.",
+      "also": "Who here can write it down?",
+      "why": "A buyer's order is a normal document.",
+      "tactics": [
+        "\"We can't put that in writing\""
+      ],
+      "first": false
+    },
+    {
+      "they": "What about your trade-in?",
+      "say": "Let's finish the new car's price first.",
+      "also": "Please keep the trade on its own line.",
+      "why": "A lower trade value can pay for a discount.",
+      "tactics": [
+        "Trade-in value cut to pay for a discount"
+      ],
+      "first": false
+    },
+    {
+      "they": "The price depends on your credit.",
+      "say": "Does the car's price change, or only the rate?",
+      "also": "Please write down this car's price.",
+      "why": "Credit changes the loan rate, not the price of the car.",
+      "tactics": [
+        "\"The price depends on your credit\""
+      ],
+      "first": false
+    },
+    {
+      "they": "That total is with money down.",
+      "say": "Show me the total with nothing down.",
+      "also": "Which line depends on the down payment?",
+      "why": "Out-the-door means before any down payment or trade.",
+      "tactics": [
+        "An out-the-door price that assumes a down payment"
+      ],
+      "first": false
+    },
+    {
+      "they": "We gave you a bigger discount.",
+      "say": "What's the out-the-door total now?",
+      "also": "Which fee went up?",
+      "why": "A fee can grow by the same amount.",
+      "tactics": [
+        "Fees raised to cancel a discount"
+      ],
+      "first": false
+    },
+    {
+      "they": "Let's fill in this four-box sheet.",
+      "say": "Just the out-the-door price, please.",
+      "also": "One number at a time.",
+      "why": "A win in one box gets paid back in another.",
+      "tactics": [
+        "Four-square worksheet"
+      ],
+      "first": false
+    },
+    {
+      "they": "You need the protection plan.",
+      "say": "Please show me where it says that.",
+      "also": "I'm declining all extras.",
+      "why": "Extras are rarely required. Ask to see it in the contract.",
+      "tactics": [
+        "Add-ons pitched as required, late in the process"
+      ],
+      "first": false
+    },
+    {
+      "they": "Want the warranty or gap cover?",
+      "say": "No, thank you. No extras.",
+      "also": "Please take it off the paperwork.",
+      "why": "The finance office earns on every extra.",
+      "tactics": [
+        "Finance-office add-ons"
+      ],
+      "first": false
+    },
+    {
+      "they": "Leave a deposit to hold it.",
+      "say": "Only if it's fully refundable, in writing.",
+      "also": "I'd rather not leave a deposit.",
+      "why": "Nonrefundable money takes away your choice to leave.",
+      "tactics": [
+        "Nonrefundable deposit"
+      ],
+      "first": false
+    },
+    {
+      "they": "We'll take care of that later.",
+      "say": "Please write it on the buyer's order.",
+      "also": "If it isn't written, I'm not counting it.",
+      "why": "Spoken promises don't survive the paperwork.",
+      "tactics": [
+        "Verbal promises left out of the contract"
+      ],
+      "first": false
+    },
+    {
+      "they": "Take it home, we'll finish the loan later.",
+      "say": "I'll take the car when the loan is final.",
+      "also": "Please confirm in writing that it's final.",
+      "why": "They can call days later with worse terms.",
+      "tactics": [
+        "Delivery before financing is final (a \"yo-yo\")"
+      ],
+      "first": false
+    },
+    {
+      "they": "Here's your interest rate.",
+      "say": "What rate did the bank approve?",
+      "also": "Please write down the rate and the months.",
+      "why": "Dealers can add to the bank's rate.",
+      "tactics": [
+        "Interest rate markup"
+      ],
+      "first": false
+    }
   ]
 }

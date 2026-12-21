@@ -47,7 +47,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 | `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`) with `key=value` fields |
 | `dash [--port N]` | start the dashboard |
 | `export csv [--out PATH]` | every table to CSV in a folder or `.zip` |
-| `brief <dealer id> [--json]` | the visit brief as text |
+| `brief <dealer id> [--json]` | the desk cheatsheet as text |
 | `drafts list [--round N] [--dealer ID] [--status S]` | email and phone-script drafts, with problems flagged |
 | `drafts new <dealer id> [--round N] [--reply-to ID]` | write the dealer's round draft from the template |
 | `drafts show <path>`, `drafts set <path> key=value...`, `drafts args <path>` | print a draft; change tracking fields or status; print the fields a mail tool's draft command takes |
@@ -60,7 +60,10 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 
 ## Dashboard
 
-`carshop dash` serves a plain HTML/JS dashboard on `127.0.0.1` (default port 8765): overview, offers, dealers with their incentive checklist, trade-ins, next actions, messages, drafts and settings, all editable with the same validation as the CLI. A printable visit brief prints to PDF from the browser, and a phone-width visit mode shows one dealer's written numbers against the best competing OTD, a line-item checker for the dealer's paperwork, tactic cards, phone scripts and quick notes.
+`carshop dash` serves a plain HTML/JS dashboard on `127.0.0.1` (default port 8765): overview, offers, dealers with their incentive checklist, trade-ins, next actions, messages, drafts and settings, all editable with the same validation as the CLI. Two pages per dealer are for the visit itself:
+
+- **Visit mode** (`/visit/<dealer id>`) is the phone page for the desk. Five steps (arrive, check, drive, push, decide) each give one line to say and one main button, and "They said..." holds short answers. Every paperwork line starts unchecked, and it says OK TO SIGN only once each one is confirmed against the written quote. A price that was only spoken never replaces that quote, and a new price on paper replaces it only once you have copied its lines and they add up. Your target and walk-away appear only in the window that "Show" opens.
+- **Cheatsheet** (`/brief/<dealer id>`) prints the same steps and first answers on one US Letter page, with blanks for their numbers. Your limits are on the printed page only, below a fold line.
 
 ## Phone access
 
@@ -76,7 +79,7 @@ The server answers only to the Host names `127.0.0.1` and `localhost` and refuse
 
 Open that URL on a phone signed in to the same tailnet. Do not use `tailscale funnel`: it exposes the server to the internet. Stop sharing with `tailscale serve reset`.
 
-The tool runs on any machine that has the workspace: a laptop, or an always-on home server. Copy or sync the workspace folder, run `carshop dash` there with `CARSHOP_WORKSPACE` set, and run `tailscale serve` on that same host. Keep one host writing at a time. Before a visit, also save the brief as PDF and run `carshop export csv` as an offline backup.
+The tool runs on any machine that has the workspace: a laptop, or an always-on home server. Copy or sync the workspace folder, run `carshop dash` there with `CARSHOP_WORKSPACE` set, and run `tailscale serve` on that same host. Keep one host writing at a time. Before a visit, also save the cheatsheet as PDF and run `carshop export csv` as an offline backup.
 
 ## The method
 
@@ -86,7 +89,7 @@ The tool runs on any machine that has the workspace: a laptop, or an always-on h
 4. **Round 4 (standard, skippable):** go in with the best written number, check every line, test drive, push once, and walk out if they will not beat it; ask for their in-store number as a buyer's order by email and compare it in one short extra round.
 4. **Visit:** only the winner, with a signed buyer's order; check the paperwork line by line.
 
-Rules: only written numbers are cited; never reveal how you will pay until the OTD is locked; no add-ons or nonrefundable deposits; trade-in only after the OTD is locked, against instant offers and a private-sale estimate. Cast a wide dealer pool (about 10 per brand) and stay flexible on color. Phone scripts for each round and tactic cards live in `carshop/data/tactics.json`; edit the wording there.
+Rules: only written numbers are cited; never reveal how you will pay until the OTD is locked; no add-ons or nonrefundable deposits; trade-in only after the OTD is locked, against instant offers and a private-sale estimate. Cast a wide dealer pool (about 10 per brand) and stay flexible on color. Phone scripts for each round, tactic cards and the wording of visit mode and the cheatsheet live in `carshop/data/tactics.json`; edit it there.
 
 ## Using it with Claude Code
 

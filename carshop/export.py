@@ -56,25 +56,39 @@ def export_csv(ws: Workspace, out: Path | str) -> list[str]:
 def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) -> dict:
     """Everything needed to print or show one dealer visit.
 
-    Keys: dealer, vehicles (with target/walk-away), offers (this dealer's, analyzed),
+    Keys: dealer, vehicles (with target/walk-away), offers (this dealer's, analyzed, each with its
+    lines, itemized, quote_total and is_written_quote), quote_id (the written quote to check against, or ""),
     best_competing {otd, vehicle_id, citable} or None, incentives (checklist), messages,
-    trade {best, net_cost_best_offer}, tactics, phone_scripts.
+    trade {best, net_cost_best_offer}, tactics, phone_scripts, visit_lines, visit_replies,
+    cheatsheet (see build_cheatsheet).
     """
     state = analysis.build_state(ws, today)
     dealer = next((d for d in state["dealers"] if d["id"] == dealer_id), None)
     if dealer is None:
         raise KeyError(dealer_id)
-    offers = [o for o in state["offers"] if o["dealer_id"] == dealer_id]
+    offers = [
+        {
+            **o,
+            "lines": analysis.quote_lines(o),
+            "itemized": analysis.is_itemized(o),
+            "quote_total": analysis.quote_total(o),
+            "is_written_quote": analysis.is_written_quote(o),
+        }
+        for o in state["offers"]
+        if o["dealer_id"] == dealer_id
+    ]
     vehicle_ids = {o["vehicle_id"] for o in offers if o["vehicle_id"]}
     vehicles = [v for v in state["vehicles"] if not vehicle_ids or v["id"] in vehicle_ids]
-    focus_vehicle = offers[0]["vehicle_id"] if offers else ""
-    rival = analysis.best_competing_citable(state, dealer_id, focus_vehicle)
+    quote = analysis.default_quote(offers)
+    vehicle = analysis.visit_vehicle(state, dealer, quote)
+    rival = analysis.best_competing_citable(state, dealer_id, (vehicle or {}).get("id", ""))
     data = load_tactics_data()
     return {
         "today": state["today"],
         "dealer": dealer,
         "vehicles": vehicles,
         "offers": offers,
+        "quote_id": quote["id"] if quote else "",
         "best_competing": (
             {"otd": rival["otd_number"], "vehicle_id": rival["vehicle_id"], "citable": rival["citable"]}
             if rival
@@ -85,60 +99,111 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
         "trade": state["trade"],
         "tactics": data.get("tactics", []),
         "phone_scripts": data.get("phone_scripts", []),
+        "visit_lines": data.get("visit_lines", {}),
+        "visit_replies": data.get("visit_replies", []),
+        "cheatsheet": build_cheatsheet(dealer, vehicle, quote, rival["otd_number"] if rival else None, data),
     }
 
 
-def _money(value) -> str:
-    return "n/a" if value is None else f"${value:,.2f}"
+def build_cheatsheet(
+    dealer: dict, vehicle: dict | None, quote: dict | None, beat: float | None, data: dict
+) -> dict:
+    """The one-page desk sheet as ready-made text, so paper and terminal say the same thing.
+
+    Target and walk-away are apart under `limits`: the printed page puts them below a fold.
+    """
+    words = data["visit_lines"]
+    vehicle = vehicle or {}
+
+    def money(amount: float | None, missing: str) -> str:
+        return missing if amount is None else analysis.dollars(amount)
+
+    total = analysis.quote_total(quote)
+    lines = None
+    if analysis.is_itemized(quote):
+        lines = [
+            {
+                "label": line["label"],
+                "amount": analysis.dollars(
+                    -line["amount"] if line["category"] == "incentive" else line["amount"]
+                ),
+            }
+            for line in analysis.quote_lines(quote)
+        ]
+    target = analysis.to_number(vehicle.get("target_otd"))
+    walk_away = analysis.to_number(vehicle.get("walk_away_otd"))
+    if target is None:
+        call_note = "No target set: my call."
+    elif beat is None:
+        call_note = "Over my target after one push: my call."
+    else:
+        call_note = f"Beats {analysis.dollars(beat)} but over my target: my call."
+    vin = (quote or {}).get("vin", "")
+    beats = "The price is on paper" if beat is None else f"It beats {analysis.dollars(beat)}, on paper"
+    refusals = ["They won't fix a line", *([] if beat is None else ["won't beat it"])]
+    return {
+        "dealer": dealer["name"],
+        "car": " ".join(str(vehicle[k]) for k in ("year", "model", "trim") if vehicle.get(k)),
+        "vin_end": vin[-6:],
+        "quote": money(total, "None yet"),
+        "beat": money(beat, "None yet"),
+        "lines": lines,
+        "total": money(total, ""),
+        "steps": [
+            {"title": "Arrive", "say": words["arrive"]},
+            {"title": "Check every line", "say": words["read"]},
+            {"title": "Drive", "say": words["drive"]},
+            {
+                "title": "Push once, then stay quiet",
+                "say": words["push_no_rival"]
+                if beat is None
+                else words["push"].format(beat=analysis.dollars(beat)),
+            },
+        ],
+        "replies": [{"they": r["they"], "say": r["say"]} for r in data["visit_replies"] if r["first"]],
+        "refuse": "NO: extras, deposits, payment talk, how I'll pay",
+        "sign_if": ["Every line matches", beats, "No extras"],
+        "leave_if": f"{', '.join(refusals)}, or the total is over my limit.",
+        "leave_say": words["email_it"],
+        "limits": {
+            "note": call_note,
+            "target": money(target, "not set"),
+            "walk_away": money(walk_away, "not set"),
+        },
+    }
 
 
 def render_brief_text(brief: dict) -> str:
-    """Plain-text version of the visit brief for the terminal."""
-    dealer = brief["dealer"]
-    lines = [f"VISIT BRIEF: {dealer['name']} ({brief['today']})", ""]
-    contact = ", ".join(x for x in (dealer["contacts"], dealer["phone"], dealer["email"]) if x)
-    if contact:
-        lines += [f"Contact: {contact}", ""]
-    lines.append("Targets")
-    for vehicle in brief["vehicles"]:
-        name = " ".join(str(vehicle[k]) for k in ("year", "make", "model", "trim") if vehicle[k])
-        lines.append(
-            f"  {name}: target {_money(analysis.to_number(vehicle['target_otd']))},"
-            f" walk away above {_money(analysis.to_number(vehicle['walk_away_otd']))}"
-        )
-    rival = brief["best_competing"]
-    lines.append(
-        f"  Best competing written OTD (comparable vehicle): {_money(rival['otd'])}"
-        if rival
-        else "  No competing citable OTD yet."
-    )
-    lines += ["", "This dealer's offers"]
-    for offer in brief["offers"]:
-        lines.append(
-            f"  {offer['id']}: OTD {_money(offer['otd_number'])} [{offer['citable']}]"
-            f" VIN {offer['vin'] or 'none'}, fees: {offer['fees'] or 'none'},"
-            f" add-ons: {offer['add_ons'] or 'none'}, vs target: {offer['target_status']}"
-        )
-        if offer["msrp_flag"]:
-            lines.append(f"      ! {offer['msrp_note']}")
-    if not brief["offers"]:
-        lines.append("  none recorded")
-    lines += ["", "Incentives (asked / offered)"]
-    for item in brief["incentives"]:
-        lines.append(
-            f"  [{'x' if item['asked'] else ' '}] asked [{'x' if item['offered'] else ' '}] offered  {item['name']}"
-        )
-    best_trade = brief["trade"]["best"]
-    if best_trade:
-        lines += [
-            "",
-            f"Best trade/private value: {_money(analysis.to_number(best_trade['amount']))} ({best_trade['source']})",
-        ]
-    lines += [
+    """The cheatsheet as plain text for the terminal."""
+    sheet = brief["cheatsheet"]
+    car = sheet["car"] + (f", VIN ends {sheet['vin_end']}" if sheet["vin_end"] else "")
+    lines = [
+        f"VISIT BRIEF: {sheet['dealer']} ({brief['today']})",
+        car,
+        "Leave by ______",
         "",
-        "Rules: never reveal the payment method before the OTD is locked; decline finance-office add-ons; no nonrefundable deposits.",
+        f"Their quote: {sheet['quote']}    Price to beat: {sheet['beat']}    Their new price: ______",
     ]
-    if brief["tactics"]:
-        lines += ["", "Tactic cards"]
-        lines += [f"  - {card.get('name', '?')}" for card in brief["tactics"]]
+    for number, step in enumerate(sheet["steps"], 1):
+        lines += ["", f"{number}. {step['title']}", f"   {step['say']}"]
+        if number == 2:
+            lines += [f"     {line['label']}: {line['amount']}  ______" for line in sheet["lines"] or []]
+            if sheet["lines"] is None:
+                lines.append("     (no itemized quote: copy every line from their paperwork)")
+            if sheet["total"]:
+                lines.append(f"     Total: {sheet['total']}  ______")
+    lines += ["", "If they say..."]
+    for reply in sheet["replies"]:
+        lines += [f'  "{reply["they"]}"', f"     {reply['say']}"]
+    lines += ["", sheet["refuse"], "", "5. Decide", "   SIGN only if:"]
+    lines += [f"     [ ] {check}" for check in sheet["sign_if"]]
+    limits = sheet["limits"]
+    lines += [
+        f"   LEAVE if: {sheet['leave_if']}",
+        f"     {sheet['leave_say']}",
+        "",
+        "---- fold back at the desk: my limits ----",
+        limits["note"],
+        f"Target {limits['target']}    Leave above {limits['walk_away']}",
+    ]
     return "\n".join(lines) + "\n"
