@@ -1,0 +1,38 @@
+[buyer]
+first_name = "Sam"
+home_zip = "00000"
+search_radius_minutes = 120
+deadline = "2027-01-15"
+from_email = "sam@example.com"
+current_vehicle = "2021 Hyundai Elantra"
+
+[preferences]
+payment_methods = ["cash", "outside_loan", "dealer_financing"]
+exclude_add_ons = "yes"
+
+[rounds]
+current = 2
+due_1 = "2026-12-12"
+due_2 = "2026-12-19"
+due_3 = "2026-12-30"
+
+[[vehicles]]
+id = "sportage"
+year = 2027
+make = "Kia"
+model = "Sportage"
+trim = "EX"
+rank = 1
+target_otd = 31500.0
+walk_away_otd = 33500.0
+base_msrp = 33200.0
+
+[[vehicles]]
+id = "tucson"
+year = 2027
+make = "Hyundai"
+model = "Tucson"
+trim = "SEL"
+rank = 2
+target_otd = 30500.0
+walk_away_otd = 32500.0
