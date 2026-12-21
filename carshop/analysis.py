@@ -642,7 +642,14 @@ def visit_verdict(
     unchecked = sum(r["amount"] is None for r in rows)
     # Its lines came from the sheet itself, so they add up to a total but were never checked against a quote.
     new_sheet = new_total is None and offer is not None and NEW_SHEET_NOTE in (offer.get("notes") or "")
-    over_total = quote is None and every_line and written is not None and listed - written >= ROUNDING_SLACK
+    # An unticked line may be a discount, so the lines ticked so far can overshoot a correct total.
+    over_total = (
+        quote is None
+        and every_line
+        and not unchecked
+        and written is not None
+        and listed - written >= ROUNDING_SLACK
+    )
     if quote is not None:
         confirmed = [q for r, q in zip(rows, pairs, strict=True) if q and r["amount"] is not None]
         unchecked = len(quote) - len(confirmed)

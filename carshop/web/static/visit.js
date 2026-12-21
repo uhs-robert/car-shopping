@@ -565,6 +565,7 @@ function start_new_paper(price) {
 function saved_already(fields) {
   return brief.offers.find((o) => o.date === fields.date
     && o.vehicle_id === fields.vehicle_id
+    && o.vin === fields.vin
     && ["otd", "sale_price", "tax"].every((k) => Number(o[k]) === Number(fields[k]))
     && ["fees", "add_ons", "incentives"].every((k) => o[k] === fields[k]));
 }

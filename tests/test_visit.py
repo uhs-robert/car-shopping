@@ -288,6 +288,13 @@ class NewSheetTests(unittest.TestCase):
         self.assertNotIn("matches", f"{result['why']} {result['line']}")
         self.assertNotIn("extras", result["line"])
 
+    def test_an_unticked_rebate_is_not_blamed_on_the_dealer(self):
+        rebate = {"category": "incentive", "label": "Rebate", "amount": None}
+        rows = [*same(**{"Sale price": 29420, "Tax": 2045}), rebate]
+        result = self.judge(rows, 30860)
+        self.assertEqual((result["code"], result["why"]), ("every_line", "1 line left to check."))
+        self.assertNotIn("new_offer", result)
+
     def test_a_line_not_ticked_again_blocks_the_save(self):
         rows = same(Tax=None)
         result = self.judge(rows, 31890 - 2075)
