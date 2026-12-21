@@ -50,7 +50,7 @@ function render(sheet) {
     </div>
     <div class="fold">
       <span class="on_screen">My limits are on the printed page only.</span>
-      <span>Fold back at the desk. My limits.<br>${esc(sheet.limits.note)}</span>
+      <span>Fold back at the desk. My limits.<br>${esc(sheet.limits.note)}${sheet.limits.sold_note ? `<br>${esc(sheet.limits.sold_note)}` : ""}</span>
       <span>Target <b>${esc(sheet.limits.target)}</b></span><span>Leave above <b>${esc(sheet.limits.walk_away)}</b></span>
     </div>
   </div>`;

@@ -3,13 +3,18 @@
    renders what the API returns and shows the server's error messages. */
 
 const NAV = [
-  ["overview", "Overview"], ["offers", "Offers"], ["dealers", "Dealers"], ["trade", "Trade-ins"],
+  ["overview", "Overview"], ["offers", "Offers"], ["cars", "Cars"], ["dealers", "Dealers"], ["trade", "Trade-ins"],
   ["actions", "Actions"], ["messages", "Messages"], ["drafts", "Drafts"], ["playbook", "Playbook"], ["settings", "Settings"],
 ];
 const TABLE_TITLES = {
   dealers: "dealer", offers: "offer", trade_offers: "trade-in", messages: "message", tasks: "task", vehicles: "vehicle",
 };
-const MULTILINE = new Set(["notes", "summary", "contacts"]);
+const MULTILINE = new Set(["notes", "summary", "contacts", "drive_notes"]);
+// List columns typed one item per line and stored as "a; b".
+const ONE_PER_LINE = new Set(["pros", "cons"]);
+// Pages reached from the Cars section, which stays highlighted on them.
+const UNDER_CARS = new Set(["models", "compare"]);
+const SOLD_WARNING = "The car behind this price is marked sold, so there may be no car to buy at it.";
 
 let state = null;
 let schema = null;
@@ -67,10 +72,13 @@ function target_tag(status) {
   const [cls, text] = map[status] || ["", status];
   return `<span class="tag ${cls}">${esc(text)}</span>`;
 }
-function table_html(headers, rows) {
+// With "stack", a phone shows each row as a card, naming every value by its column.
+function table_html(headers, rows, cls = "") {
   if (!rows.length) return '<p class="muted">Nothing here yet.</p>';
-  return `<div class="table_wrap"><table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows
-    .map((cells) => `<tr>${cells.map((c) => `<td${c && c.num ? ' class="num"' : ""}>${c && c.html !== undefined ? c.html : esc(c && c.text !== undefined ? c.text : c)}</td>`).join("")}</tr>`)
+  const cell = (c) => (c && c.html !== undefined ? c.html : esc(c && c.text !== undefined ? c.text : c));
+  const td = (c, i) => `<td${c && c.num ? ' class="num"' : ""}${cls && headers[i] && i ? ` data-label="${esc(headers[i])}"` : ""}>${cls ? `<span>${cell(c)}</span>` : cell(c)}</td>`;
+  return `<div class="table_wrap"><table class="${cls}"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows
+    .map((cells) => `<tr>${cells.map(td).join("")}</tr>`)
     .join("")}</tbody></table></div>`;
 }
 const num = (text) => ({ num: true, text });
@@ -103,7 +111,7 @@ const views = {
       <div class="card"><div class="muted">Best offer (lowest citable OTD)</div>
         ${best ? `<div class="big">${money(best.otd_number)}</div><div>${esc(dealer_name(best.dealer_id))} - ${esc(vehicle_label(best.vehicle_id))}</div>
         <div>${citable_tag(best.citable)} ${target_tag(best.target_status)}</div>
-        <div class="muted">${money(best.discount)} (${pct(best.discount_pct)}) ${esc(best.discount_basis)}</div>${best.msrp_flag ? `<div>${msrp_tag(best)}</div>` : ""}` : '<div class="muted">None yet. Only signed or written itemized offers can be the best offer.</div>'}
+        <div class="muted">${money(best.discount)} (${pct(best.discount_pct)}) ${esc(best.discount_basis)}</div>${best.msrp_flag ? `<div>${msrp_tag(best)}</div>` : ""}${sold_notice(best)}` : '<div class="muted">None yet. Only signed or written itemized offers can be the best offer.</div>'}
       </div>
       <div class="card"><div class="muted">Deadline</div><div class="big">${esc(state.config.buyer.deadline || "not set")}</div><div class="muted">Today ${esc(state.today)}</div></div>
       <div class="card"><div class="muted">Current round</div><div class="big">Round ${esc(r.current)}</div>
@@ -113,7 +121,7 @@ const views = {
       </div>
       <div class="card"><div class="muted">Trade-in</div>
         ${trade.best ? `<div class="big">${money(trade.best.amount)}</div><div>${esc(trade.best.source)}</div>
-        <div class="muted">Net cost with best offer: ${money(trade.net_cost_best_offer)}</div>` : '<div class="muted">No trade-in offers recorded.</div>'}
+        <div class="muted">Net cost with best offer: ${money(trade.net_cost_best_offer)}</div>${sold_notice(best)}` : '<div class="muted">No trade-in offers recorded.</div>'}
       </div>
     </div>
     <h2>Next actions</h2>${actions_table(state.actions.slice(0, 8))}
@@ -124,14 +132,16 @@ const views = {
     const ranked = state.offers.filter((o) => o.otd_number !== null && o.otd_number !== undefined).sort((a, b) => a.otd_number - b.otd_number);
     const rest = state.offers.filter((o) => !ranked.includes(o));
     const line = (o, i) => [
-      i === null ? "-" : i + 1, dealer_name(o.dealer_id), vehicle_label(o.vehicle_id), num(money(o.otd_number)),
+      i === null ? "-" : i + 1, dealer_name(o.dealer_id), raw(`${esc(vehicle_label(o.vehicle_id))}<div>${offer_car_link(o)}</div>`),
+      { num: true, html: esc(money(o.otd_number)) + (o.car_sold && o.otd_number !== null ? '<div><span class="tag bad">car sold</span></div>' : "") },
       num(o.discount === null || o.discount === undefined ? "" : money(o.discount)), num(pct(o.discount_pct)), raw(msrp_tag(o)),
       raw(citable_tag(o.citable)), raw(target_tag(o.target_status)), o.round, o.date, raw(row_buttons("offers", o.id)),
     ];
     return `<h1>Offers</h1>
+    ${sold_notice(by_id(state.offers, state.best.overall))}
     <div class="toolbar"><span class="muted">Ranked by out-the-door price. Discount is MSRP minus OTD, and counts as "vs sticker" only when the MSRP came from the window sticker. Vehicle rank never affects order.</span><span class="spacer"></span><button class="primary" data-add="offers">Add offer</button></div>
-    ${table_html(["#", "Dealer", "Vehicle", "OTD", "Discount", "%", "Basis", "Citable", "Vs target", "Round", "Date", ""], ranked.map((o, i) => line(o, i)))}
-    ${rest.length ? "<h2>Without an OTD</h2>" + table_html(["#", "Dealer", "Vehicle", "OTD", "Discount", "%", "Basis", "Citable", "Vs target", "Round", "Date", ""], rest.map((o) => line(o, null))) : ""}`;
+    ${table_html(["#", "Dealer", "Car", "OTD", "Discount", "%", "Basis", "Citable", "Vs target", "Round", "Date", ""], ranked.map((o, i) => line(o, i)))}
+    ${rest.length ? "<h2>Without an OTD</h2>" + table_html(["#", "Dealer", "Car", "OTD", "Discount", "%", "Basis", "Citable", "Vs target", "Round", "Date", ""], rest.map((o) => line(o, null))) : ""}`;
   },
 
   dealers() {
@@ -160,7 +170,7 @@ const views = {
     const t = state.trade;
     return `<h1>Trade-ins</h1>
     <div class="notice">Negotiate the trade-in only after the OTD is locked. Net cost is the best OTD minus the best trade or private-sale value.</div>
-    ${t.best ? `<div class="card"><div class="muted">Best trade value</div><div class="big">${money(t.best.amount)}</div><div>${esc(t.best.source)}</div><div class="muted">Net cost with the best offer: ${money(t.net_cost_best_offer)}</div></div>` : ""}
+    ${t.best ? `<div class="card"><div class="muted">Best trade value</div><div class="big">${money(t.best.amount)}</div><div>${esc(t.best.source)}</div><div class="muted">Net cost with the best offer: ${money(t.net_cost_best_offer)}</div>${sold_notice(by_id(state.offers, state.best.overall))}</div>` : ""}
     <div class="toolbar"><span class="spacer"></span><button class="primary" data-add="trade_offers">Add trade-in value</button></div>
     ${table_html(["Kind", "Source", "Dealer", "Amount", "Date", "Expires", "Notes", ""], state.trade_offers.map((t2) => [t2.kind, t2.source, dealer_name(t2.dealer_id), num(money(t2.amount)), t2.date, t2.expiry, t2.notes, raw(row_buttons("trade_offers", t2.id))]))}`;
   },
@@ -287,6 +297,8 @@ function field_input(col, value) {
     control = `<select name="${name}"><option value=""></option>${state.vehicles.map((v) => `<option value="${esc(v.id)}" ${v.id === value ? "selected" : ""}>${esc(vehicle_label(v.id))}</option>`).join("")}</select>`;
   } else if (col.kind === "date") {
     control = `<input type="date" name="${name}" value="${esc(value)}">`;
+  } else if (ONE_PER_LINE.has(col.name)) {
+    control = `<textarea name="${name}" rows="3" placeholder="One per line">${esc(String(value ?? "").split("; ").join("\n"))}</textarea>`;
   } else if (MULTILINE.has(col.name)) {
     control = `<textarea name="${name}" rows="3">${esc(value)}</textarea>`;
   } else {
@@ -300,15 +312,9 @@ function show_errors(target, errors) {
   target.innerHTML = errors && errors.length ? `<div class="errors"><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : "";
 }
 
-function open_row_form(table, row_id) {
-  const cols = schema.tables[table].columns;
-  const existing = row_id ? by_id(state[table], row_id) : null;
-  const root = document.getElementById("dialog_root");
-  const fields = cols
-    .filter((c) => !(c.name === "id" && !existing && table !== "vehicles"))
-    .map((c) => (c.name === "id" && existing ? `<div class="field"><label>id</label><input type="text" value="${esc(row_id)}" disabled></div>` : field_input(c, existing ? existing[c.name] : "")))
-    .join("");
-  root.innerHTML = `<div class="modal"><div class="card"><h2 style="margin-top:0">${existing ? "Edit" : "Add"} ${TABLE_TITLES[table]}</h2>
+// A dialog around `fields`; `save` gets the typed values, and its errors are shown in the dialog.
+function open_form(title, fields, save) {
+  document.getElementById("dialog_root").innerHTML = `<div class="modal"><div class="card"><h2 style="margin-top:0">${esc(title)}</h2>
     <form id="row_form"><div id="form_errors"></div><div class="form_grid">${fields}</div>
     <div class="toolbar"><button class="primary" type="submit">Save</button><button type="button" id="cancel_form">Cancel</button></div></form></div></div>`;
   const form = document.getElementById("row_form");
@@ -316,17 +322,32 @@ function open_row_form(table, row_id) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     const body = {};
-    for (const el of form.elements) if (el.name) body[el.name] = el.value;
-    if (!existing && !body.id) delete body.id;
+    for (const el of form.elements) {
+      if (!el.name) continue;
+      body[el.name] = ONE_PER_LINE.has(el.name) ? el.value.split("\n").map((line) => line.replace(/;/g, ",").trim()).filter(Boolean).join("; ") : el.value;
+    }
     try {
-      if (existing) await api("PATCH", `/${table}/${encodeURIComponent(row_id)}`, body);
-      else await api("POST", `/${table}`, body);
+      await save(body);
       close_dialog();
       await refresh();
     } catch (err) {
       show_errors(document.getElementById("form_errors"), err.errors || [String(err)]);
     }
   };
+}
+
+function open_row_form(table, row_id) {
+  const cols = schema.tables[table].columns;
+  const existing = row_id ? by_id(state[table], row_id) : null;
+  const fields = cols
+    .filter((c) => !(c.name === "id" && !existing && table !== "vehicles"))
+    .map((c) => (c.name === "id" && existing ? `<div class="field"><label>id</label><input type="text" value="${esc(row_id)}" disabled></div>` : field_input(c, existing ? existing[c.name] : "")))
+    .join("");
+  open_form(`${existing ? "Edit" : "Add"} ${TABLE_TITLES[table]}`, fields, async (body) => {
+    if (!existing && !body.id) delete body.id;
+    if (existing) await api("PATCH", `/${table}/${encodeURIComponent(row_id)}`, body);
+    else await api("POST", `/${table}`, body);
+  });
 }
 function close_dialog() { document.getElementById("dialog_root").innerHTML = ""; }
 
@@ -339,8 +360,10 @@ function current_view() {
 
 function render() {
   const view = current_view();
-  document.getElementById("nav").innerHTML = NAV.map(([id, label]) => `<a href="#/${id}" class="${id === view ? "active" : ""}">${label}</a>`).join("");
+  const section = UNDER_CARS.has(view) ? "cars" : view;
+  document.getElementById("nav").innerHTML = NAV.map(([id, label]) => `<a href="#/${id}" class="${id === section ? "active" : ""}">${label}</a>`).join("");
   document.getElementById("main").innerHTML = views[view]();
+  render_tray(section === "cars" && view !== "compare");
   const anchor = location.hash.split("/")[2];
   if (anchor) document.getElementById(anchor)?.scrollIntoView();
 }
@@ -399,13 +422,18 @@ document.addEventListener("submit", async (event) => {
   }
 });
 
-window.addEventListener("hashchange", () => { if (state) render(); });
+window.addEventListener("hashchange", () => {
+  if (!state) return;
+  render();
+  if (current_view() === "cars" || UNDER_CARS.has(current_view())) scrollTo(0, 0);
+});
 
-(async function start() {
+// cars.js adds its views after this file, so nothing is rendered until both have run.
+document.addEventListener("DOMContentLoaded", async () => {
   try {
     [schema, tactics] = await Promise.all([api("GET", "/schema"), api("GET", "/tactics")]);
     await refresh();
   } catch (err) {
     document.getElementById("main").innerHTML = `<div class="notice bad">Could not load data: ${esc((err.errors || [String(err)]).join("; "))}</div>`;
   }
-})();
+});
