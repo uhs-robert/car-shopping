@@ -1,0 +1,496 @@
+import csv
+import io
+import tempfile
+import tomllib
+import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import date
+from pathlib import Path
+
+from carshop import analysis, cli, draft, export, schema
+from carshop.schema import TABLES, ValidationError
+from carshop.workspace import DEFAULT_TEMPLATES, SAMPLE_WORKSPACE, Workspace, dumps_toml
+
+TODAY = date(2026, 12, 21)
+PREFS = {"payment_methods": ["cash", "dealer_financing"], "exclude_add_ons": "yes"}
+
+
+def make_ws(tmp: str, sample: bool = True) -> Workspace:
+    ws = Workspace(Path(tmp) / "ws")
+    ws.init(sample=sample)
+    return ws
+
+
+class ValidationTests(unittest.TestCase):
+    def test_money_and_required_and_choice_errors_are_all_reported(self):
+        with self.assertRaises(ValidationError) as ctx:
+            schema.validate_row("offers", {"otd": "abc", "otd_kind": "bogus", "round": "7"})
+        text = " ".join(ctx.exception.errors)
+        self.assertIn("dealer_id is required", text)
+        self.assertIn("not a number", text)
+        self.assertIn("otd_kind must be one of", text)
+        self.assertIn("round must be 1, 2, 3 or 4", text)
+
+    def test_normalizes_money_dates_and_yes_no(self):
+        row = schema.validate_row(
+            "offers",
+            {"id": "x", "dealer_id": "d", "otd": "$31,234.5", "date": "2026-01-02", "buyers_order": "Y"},
+        )
+        self.assertEqual((row["otd"], row["buyers_order"]), ("31234.50", "yes"))
+
+    def test_fee_entries_need_amounts(self):
+        with self.assertRaises(ValidationError):
+            schema.validate_row("offers", {"id": "x", "dealer_id": "d", "fees": "Doc fee"})
+
+    def test_unknown_reference_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            with self.assertRaises(ValidationError):
+                ws.add_row("offers", {"dealer_id": "nope"})
+
+    def test_config_values_typed(self):
+        self.assertEqual(schema.validate_config_value("rounds", "current", "2"), 2)
+        with self.assertRaises(ValidationError):
+            schema.validate_config_value("rounds", "current", "5")
+        with self.assertRaises(ValidationError):
+            schema.validate_config_value("preferences", "payment_methods", "barter")
+        self.assertEqual(
+            schema.validate_config_value("preferences", "payment_methods", "cash, outside_loan"),
+            ["cash", "outside_loan"],
+        )
+
+
+class StorageTests(unittest.TestCase):
+    def test_toml_round_trip_with_tricky_strings(self):
+        data = {
+            "buyer": {"first_name": 'Sam "S" \\ Lee', "n": 3, "on": True},
+            "list": {"xs": ["a", "b"]},
+            "vehicles": [{"id": "v1", "target_otd": 30000.5}],
+        }
+        self.assertEqual(tomllib.loads(dumps_toml(data)), data)
+
+    def test_csv_round_trip_preserves_commas_quotes_and_column_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp, sample=False)
+            ws.add_row("dealers", {"name": 'A, "B" Motors'})
+            self.assertEqual(ws.read_table("dealers")[0]["name"], 'A, "B" Motors')
+            header = ws.table_path("dealers").read_text().splitlines()[0]
+            self.assertEqual(header.split(","), TABLES["dealers"].columns)
+
+    def test_vehicles_live_in_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp, sample=False)
+            ws.add_row("vehicles", {"id": "x", "make": "Kia", "model": "K5", "target_otd": "28000"})
+            self.assertEqual(ws.read_config()["vehicles"][0]["target_otd"], 28000.0)
+            self.assertEqual(ws.read_table("vehicles")[0]["model"], "K5")
+
+    def test_dealer_with_offers_cannot_be_deleted_and_ids_are_unique(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            with self.assertRaises(ValidationError):
+                ws.delete_row("dealers", "riverbend-kia")
+            with self.assertRaises(ValidationError):
+                ws.add_row("dealers", {"id": "riverbend-kia", "name": "Dup"})
+
+    def test_sample_workspace_is_valid(self):
+        for table in TABLES:
+            rows = Workspace(SAMPLE_WORKSPACE).read_table(table)
+            for row in rows:
+                schema.validate_row(table, row)
+
+    def test_sample_workspace_round_2_template_matches_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            copied = ws.template_path(2).read_text(encoding="utf-8")
+            default = (DEFAULT_TEMPLATES / "round-2.md").read_text(encoding="utf-8")
+            self.assertEqual(copied, default)
+
+
+class CitableTests(unittest.TestCase):
+    base = {"otd": "30000", "otd_kind": "itemized"}
+
+    def test_levels(self):
+        signed = {**self.base, "buyers_order": "yes", "vin": "V1"}
+        self.assertEqual(analysis.citable_level(signed, PREFS), "signed")
+        self.assertEqual(analysis.citable_level({**self.base, "payment_method": "cash"}, PREFS), "written")
+        self.assertEqual(analysis.citable_level({**self.base, "otd_kind": "estimate"}, PREFS), "none")
+        self.assertEqual(analysis.citable_level({"otd": "", "otd_kind": "itemized"}, PREFS), "none")
+        self.assertEqual(analysis.citable_level({**self.base, "buyers_order": "yes"}, PREFS), "written")
+
+    def test_signed_order_still_needs_no_add_ons_and_an_accepted_method(self):
+        signed = {**self.base, "buyers_order": "yes", "vin": "V1"}
+        self.assertEqual(analysis.citable_level({**signed, "add_ons": "Tint:300"}, PREFS), "none")
+        self.assertEqual(analysis.citable_level({**signed, "payment_method": "outside_loan"}, PREFS), "none")
+
+    def test_add_ons_and_payment_method_block_written_level(self):
+        self.assertEqual(analysis.citable_level({**self.base, "add_ons": "Tint:300"}, PREFS), "none")
+        allowed = {**PREFS, "exclude_add_ons": "no"}
+        self.assertEqual(analysis.citable_level({**self.base, "add_ons": "Tint:300"}, allowed), "written")
+        self.assertEqual(
+            analysis.citable_level({**self.base, "payment_method": "outside_loan"}, PREFS), "none"
+        )
+
+
+class AnalysisTests(unittest.TestCase):
+    def test_discount_and_targets(self):
+        vehicle = {"target_otd": "31000", "walk_away_otd": "33000"}
+        result = analysis.analyze_offer(
+            {"otd": "30000", "msrp": "33000", "otd_kind": "itemized"}, vehicle, PREFS
+        )
+        self.assertEqual((result["discount"], result["discount_pct"]), (3000.0, 9.09))
+        self.assertEqual(result["target_status"], "at_or_below_target")
+        self.assertEqual(analysis.target_status(32000.0, vehicle), "between")
+        self.assertEqual(analysis.target_status(34000.0, vehicle), "above_walk_away")
+        self.assertEqual(analysis.target_status(34000.0, None), "no_target")
+
+    def test_best_offer_is_lowest_otd_and_ignores_vehicle_rank(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            ws.update_row("vehicles", "sportage", {"rank": "9"})
+            state = analysis.build_state(ws, TODAY)
+            self.assertEqual(state["best"]["overall"], "o2")
+            self.assertEqual(state["best"]["overall_citable"], "o2")
+            self.assertIsNone(state["best"]["by_vehicle"]["tucson"])
+
+    def test_non_citable_offer_never_headlines_as_best(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            ws.add_row(
+                "offers",
+                {"id": "adv", "dealer_id": "harbor-kia", "vehicle_id": "sportage", "otd": "20000",
+                 "otd_kind": "advertised"},
+            )  # fmt: skip
+            state = analysis.build_state(ws, TODAY)
+            self.assertEqual(state["best"]["overall"], "o2")
+            self.assertEqual(state["best"]["by_vehicle"]["sportage"], "o2")
+            self.assertEqual(
+                state["trade"]["net_cost_best_offer"], analysis.net_cost(31890.0, state["trade"]["best"])
+            )
+
+    def test_round_two_counter_cites_other_dealers_never_the_leader_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp, sample=False)
+            ws.set_setting("rounds.current", 2)
+            for name in ("Alpha", "Beta"):
+                ws.add_row("dealers", {"name": name})
+            ws.add_row("offers", {"dealer_id": "alpha", "otd": "30000", "otd_kind": "itemized"})
+            ws.add_row("offers", {"dealer_id": "beta", "otd": "31000", "otd_kind": "itemized"})
+            actions = {a["dealer_id"]: a["text"] for a in analysis.build_state(ws, TODAY)["actions"]}
+            self.assertIn("$31,000.00", actions["alpha"])
+            self.assertIn("$30,000.00", actions["beta"])
+            self.assertNotIn("$30,000.00", actions["alpha"])
+
+    def test_round_two_lone_citable_offer_has_nothing_to_counter_with(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp, sample=False)
+            ws.set_setting("rounds.current", 2)
+            ws.add_row("dealers", {"name": "Alpha"})
+            ws.add_row("offers", {"dealer_id": "alpha", "otd": "30000", "otd_kind": "itemized"})
+            (action,) = analysis.build_state(ws, TODAY)["actions"]
+            self.assertEqual(action["kind"], "ask_itemized")
+
+    def test_round_four_is_valid_and_asks_the_leader_for_a_buyers_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            ws.set_setting("rounds.current", 4)
+            with self.assertRaises(ValidationError):
+                ws.set_setting("rounds.current", 5)
+            state = analysis.build_state(ws, TODAY)
+            (action,) = [a for a in state["actions"] if a["kind"] != "task"]
+            self.assertEqual((action["dealer_id"], action["kind"]), ("riverbend-kia", "buyers_order"))
+            self.assertIn("buyer's order by email", action["text"])
+            self.assertTrue(ws.read_template(4).startswith("Subject:"))
+
+    def test_round_four_progress_and_actions_concern_only_the_visited_dealer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            ws.set_setting("rounds.current", 4)
+            before = analysis.build_state(ws, TODAY)["round"]
+            self.assertEqual(before["awaiting_dealers"], ["riverbend-kia"])
+            self.assertFalse(before["complete"])
+            ws.add_row("messages", {"dealer_id": "riverbend-kia", "direction": "in", "round": "4"})
+            state = analysis.build_state(ws, TODAY)
+            self.assertTrue(state["round"]["complete"])
+            self.assertEqual(state["round"]["awaiting_dealers"], [])
+            self.assertEqual([a for a in state["actions"] if a["kind"] != "task"], [])
+
+    def test_net_cost_uses_best_unexpired_trade(self):
+        trades = [
+            {"amount": "20000", "expiry": "2026-12-01"},
+            {"amount": "14000", "expiry": ""},
+            {"amount": "15000", "expiry": "2027-01-01"},
+        ]
+        best = analysis.best_trade(trades, TODAY)
+        self.assertEqual(best["amount"], "15000")
+        self.assertEqual(analysis.net_cost(32000.0, best), 17000.0)
+        self.assertEqual(analysis.net_cost(32000.0, None), 32000.0)
+
+    def test_actions_and_round_flags_in_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = analysis.build_state(make_ws(tmp), TODAY)
+            kinds = {(a["dealer_id"], a["kind"]) for a in state["actions"]}
+            self.assertIn(("harbor-kia", "counter"), kinds)
+            self.assertIn(("northgate-hyundai", "task"), kinds)
+            self.assertTrue(state["round"]["overdue"])
+            self.assertFalse(state["round"]["complete"])
+
+    def test_round_one_actions_first_contact_and_follow_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp, sample=False)
+            ws.set_setting("rounds.current", 1)
+            ws.add_row("dealers", {"name": "Alpha"})
+            ws.add_row("dealers", {"name": "Beta", "contact_method": "form"})
+            ws.add_row(
+                "messages", {"dealer_id": "beta", "date": "2026-12-10", "direction": "out", "round": "1"}
+            )
+            kinds = {(a["dealer_id"], a["kind"]) for a in analysis.build_state(ws, TODAY)["actions"]}
+            self.assertEqual(kinds, {("alpha", "first_contact"), ("beta", "follow_up")})
+
+    def test_round_complete_when_every_active_dealer_replied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp, sample=False)
+            ws.set_setting("rounds.current", 1)
+            ws.add_row("dealers", {"name": "Alpha"})
+            ws.add_row("dealers", {"name": "Gone", "status": "declined"})
+            ws.add_row("messages", {"dealer_id": "alpha", "direction": "in", "round": "1"})
+            self.assertTrue(analysis.build_state(ws, TODAY)["round"]["complete"])
+
+
+class LineItemTests(unittest.TestCase):
+    offer = {
+        "msrp": "33000",
+        "sale_price": "30000",
+        "tax": "2100",
+        "fees": "Doc fee:85; Title:310",
+        "incentives": "Conquest:500",
+        "add_ons": "",
+        "otd": "31995",
+    }
+
+    def paperwork(self, *extra):
+        lines = [
+            {"category": "price", "label": "Sale price", "amount": 30000},
+            {"category": "tax", "label": "Tax", "amount": 2100},
+            {"category": "fee", "label": "Doc fee", "amount": 85},
+            {"category": "fee", "label": "title", "amount": 310},
+            {"category": "incentive", "label": "Conquest", "amount": 500},
+        ]
+        return lines + list(extra)
+
+    def test_repeated_fee_and_rebate_do_not_cancel_out_unflagged(self):
+        repeated = self.paperwork(
+            {"category": "fee", "label": "Doc fee", "amount": 85},
+            {"category": "incentive", "label": "Conquest", "amount": 500},
+        )
+        result = analysis.check_line_items(self.offer, repeated)
+        self.assertFalse(result["matches_quote"])
+        self.assertEqual({f["kind"] for f in result["flags"]}, {"new_fee", "new_line"})
+
+    def test_removed_incentive_flag_carries_its_category(self):
+        result = analysis.check_line_items(self.offer, self.paperwork()[:-1])
+        removed = [f for f in result["flags"] if f["kind"] == "removed"]
+        self.assertEqual([(f["label"], f["category"]) for f in removed], [("Conquest", "incentive")])
+
+    def test_matching_paperwork_has_no_flags(self):
+        result = analysis.check_line_items(self.offer, self.paperwork())
+        self.assertTrue(result["matches_quote"])
+        self.assertEqual(result["paperwork_otd"], 31995.0)
+
+    def test_added_fee_is_flagged_and_otd_recalculates(self):
+        extra = {"category": "fee", "label": "Dealer prep", "amount": 499}
+        result = analysis.check_line_items(self.offer, self.paperwork(extra))
+        self.assertEqual([f["kind"] for f in result["flags"]], ["new_fee"])
+        self.assertEqual(result["paperwork_otd"], 32494.0)
+        self.assertEqual(result["otd_change"], 499.0)
+        self.assertEqual(result["discount"], 506.0)
+
+    def test_price_change_add_on_and_removed_incentive(self):
+        lines = [x for x in self.paperwork() if x["category"] != "incentive"]
+        lines[0] = {"category": "price", "label": "Sale price", "amount": 30500}
+        lines.append({"category": "add_on", "label": "Etch", "amount": 299})
+        kinds = sorted(f["kind"] for f in analysis.check_line_items(self.offer, lines)["flags"])
+        self.assertEqual(kinds, ["new_add_on", "price_change", "removed"])
+
+    def test_bad_category_rejected(self):
+        with self.assertRaises(ValueError):
+            analysis.check_line_items(self.offer, [{"category": "x", "label": "a", "amount": 1}])
+
+    def test_lookup_by_offer_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            result = analysis.check_line_items_for_offer(ws, "o1", [])
+            self.assertTrue(result["flags"])
+            with self.assertRaises(KeyError):
+                analysis.check_line_items_for_offer(ws, "zzz", [])
+
+
+class DraftAndExportTests(unittest.TestCase):
+    def test_round_two_context_cites_only_number_never_rival_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = draft.draft_context(make_ws(tmp), "lakeside-hyundai", today=TODAY)
+            self.assertEqual(result["best_competing"]["otd"], 31890.0)
+            self.assertIn("$31,890.00 on a comparable vehicle", result["draft"])
+            self.assertNotIn("Riverbend", result["draft"])
+
+    def test_no_citable_offer_warns_and_cites_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp, sample=False)
+            ws.add_row("dealers", {"name": "Alpha"})
+            result = draft.draft_context(ws, "alpha", 2, TODAY)
+            self.assertIsNone(result["best_competing"])
+            self.assertTrue(result["warnings"])
+
+    def test_unknown_placeholder_stays_visible(self):
+        self.assertEqual(draft.fill_template("a {{x}} {{y}}", {"x": "1"}), "a 1 {{y}}")
+
+    def test_export_writes_every_table_to_folder_and_zip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            names = export.export_csv(ws, Path(tmp) / "out")
+            self.assertEqual(sorted(names), sorted(f"{t}.csv" for t in TABLES))
+            with (Path(tmp) / "out" / "offers.csv").open(newline="") as handle:
+                self.assertEqual(len(list(csv.DictReader(handle))), 5)
+            export.export_csv(ws, Path(tmp) / "all.zip")
+            with zipfile.ZipFile(Path(tmp) / "all.zip") as archive:
+                self.assertEqual(sorted(archive.namelist()), sorted(names))
+
+    def test_brief_has_targets_competitor_and_incentives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            brief = export.visit_brief(make_ws(tmp), "harbor-kia", TODAY)
+            self.assertEqual(brief["best_competing"]["otd"], 31890.0)
+            self.assertEqual(len(brief["incentives"]), 6)
+            text = export.render_brief_text(brief)
+            self.assertIn("walk away above $33,500.00", text)
+            self.assertNotIn("Riverbend", text)
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, ws: Workspace, *args: str):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["--workspace", str(ws.path), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_add_set_list_delete_and_validation_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp, sample=False)
+            self.assertEqual(self.run_cli(ws, "add", "dealers", "name=Alpha Auto")[0], 0)
+            self.assertEqual(self.run_cli(ws, "set", "dealers", "alpha-auto", "status=replied")[0], 0)
+            code, out, _ = self.run_cli(ws, "list", "dealers")
+            self.assertIn("status=replied", out)
+            code, _, err = self.run_cli(ws, "set", "dealers", "alpha-auto", "status=bogus")
+            self.assertEqual(code, 2)
+            self.assertIn("status must be one of", err)
+            self.assertEqual(self.run_cli(ws, "delete", "dealers", "alpha-auto")[0], 0)
+
+    def test_config_round_advance_and_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            self.assertEqual(self.run_cli(ws, "config", "set", "buyer.first_name", "Pat")[0], 0)
+            self.assertEqual(self.run_cli(ws, "config", "get", "buyer.first_name")[1].strip(), '"Pat"')
+            self.run_cli(ws, "round", "advance")
+            self.assertEqual(ws.get_setting("rounds.current"), 3)
+            self.assertEqual(self.run_cli(ws, "round", "advance")[0], 0)
+            self.assertEqual(ws.get_setting("rounds.current"), 4)
+            self.assertEqual(self.run_cli(ws, "round", "advance")[0], 2)
+            code, out, _ = self.run_cli(ws, "export", "csv", "--out", str(Path(tmp) / "x"))
+            self.assertEqual(code, 0)
+            self.assertTrue((Path(tmp) / "x" / "tasks.csv").is_file())
+
+    def test_status_next_context_brief_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            for args in (("status",), ("next",), ("context", "summit-motors"), ("brief", "harbor-kia")):
+                code, out, err = self.run_cli(ws, *args)
+                self.assertEqual(code, 0, err)
+                self.assertTrue(out)
+            self.assertEqual(self.run_cli(ws, "brief", "nobody")[0], 2)
+
+    def test_missing_workspace_is_a_clean_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err = self.run_cli(Workspace(Path(tmp) / "none"), "status")
+            self.assertEqual(code, 1)
+            self.assertIn("carshop init", err)
+
+    def test_init_refuses_to_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = make_ws(tmp)
+            self.assertEqual(self.run_cli(ws, "init")[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ValidationRegressionTests(unittest.TestCase):
+    def test_non_numeric_round_is_a_validation_error_not_a_crash(self):
+        with self.assertRaises(ValidationError) as caught:
+            schema.validate_row("tasks", {"title": "x", "round": "abc"})
+        self.assertTrue(any("round" in e for e in caught.exception.errors))
+
+    def test_form_url_must_be_http_or_https(self):
+        with self.assertRaises(ValidationError):
+            schema.validate_row("dealers", {"id": "d", "name": "D", "form_url": "javascript:alert(1)"})
+        row = schema.validate_row("dealers", {"id": "d", "name": "D", "form_url": "https://d.example/form"})
+        self.assertEqual(row["form_url"], "https://d.example/form")
+
+
+class MsrpTests(unittest.TestCase):
+    prefs = {"payment_methods": [], "exclude_add_ons": "yes"}
+
+    def offers(self, *msrps):
+        return [
+            {
+                "id": f"o{i}",
+                "vehicle_id": "v",
+                "msrp": m,
+                "msrp_source": "quoted",
+                "otd": "30000",
+                "otd_kind": "itemized",
+            }
+            for i, m in enumerate(msrps)
+        ]
+
+    def analyze(self, offers, vehicle):
+        return [analysis.analyze_offer(o, vehicle, self.prefs, offers) for o in offers]
+
+    def test_offer_differing_from_base_msrp_is_flagged(self):
+        result = self.analyze(self.offers("33200", "33800"), {"base_msrp": "33200"})
+        self.assertEqual([r["msrp_flag"] for r in result], ["", "differs_from_base"])
+
+    def test_without_a_base_offers_that_disagree_flag_each_other(self):
+        result = self.analyze(self.offers("33200", "33800", "33200"), {})
+        self.assertEqual([r["msrp_flag"] for r in result], ["differs_from_other_offers"] * 3)
+        self.assertEqual(self.analyze(self.offers("33200", "33200"), {})[0]["msrp_flag"], "")
+
+    def test_flag_hint_does_not_ask_for_a_sticker_already_in_hand(self):
+        offers = self.offers("33200", "33800")
+        offers[1]["msrp_source"] = "sticker"
+        result = self.analyze(offers, {"base_msrp": "33200"})
+        self.assertNotIn("ask for the window sticker", result[1]["msrp_note"])
+        self.assertIn("paint", result[1]["msrp_note"])
+        quoted = self.analyze(self.offers("33200", "33800"), {"base_msrp": "33200"})[1]["msrp_note"]
+        self.assertIn("ask for the window sticker", quoted)
+        self.assertIn("paint", quoted)
+
+    def test_flag_never_changes_the_ranking(self):
+        offers = self.offers("33200", "99999")
+        offers[1]["otd"] = "29000"
+        analyzed = self.analyze(offers, {"base_msrp": "33200"})
+        self.assertEqual(analysis.pick_best(analyzed)["id"], "o1")
+
+    def test_discount_is_vs_sticker_only_for_a_sticker_source(self):
+        offers = self.offers("33200", "33200", "33200")
+        for offer, source in zip(offers, ("sticker", "quoted", "unknown"), strict=True):
+            offer["msrp_source"] = source
+        result = self.analyze(offers, {})
+        self.assertEqual(
+            [r["discount_basis"] for r in result], ["vs sticker", "vs quoted MSRP", "vs quoted MSRP"]
+        )
+
+    def test_msrp_source_defaults_to_unknown_and_is_validated(self):
+        row = schema.validate_row("offers", {"id": "x", "dealer_id": "d"}, {"d"}, set())
+        self.assertEqual(row["msrp_source"], "unknown")
+        with self.assertRaises(ValidationError):
+            schema.validate_row("offers", {"id": "x", "dealer_id": "d", "msrp_source": "rumor"}, {"d"}, set())
