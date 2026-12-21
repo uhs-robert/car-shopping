@@ -1,0 +1,363 @@
+{
+  "call_rules": "Never say how you will pay (cash, outside loan or dealer financing) until the out-the-door price is locked in writing. Ask for prices with and without any rebate that depends on financing with the dealer. Never name another dealer. Cite only a written number.",
+  "tactics": [
+    {
+      "name": "Payment steering",
+      "what_they_do": "They keep asking what monthly payment you want. A payment can be hit by stretching the loan or hiding fees, so it hides the real price.",
+      "replies": [
+        "I'm not shopping by payment. I need the out-the-door price.",
+        "Once the out-the-door price is agreed in writing, we can talk about the rest.",
+        "Please email me the itemized out-the-door price."
+      ]
+    },
+    {
+      "name": "Four-square worksheet",
+      "what_they_do": "They put price, trade-in, down payment and monthly payment on one sheet and shuffle them, so a win on one number is paid back on another.",
+      "replies": [
+        "One number at a time. First the out-the-door price.",
+        "Leave my trade-in and down payment out of this. I'll discuss them after the price is locked.",
+        "Please write the out-the-door price on its own."
+      ]
+    },
+    {
+      "name": "Manager back-and-forth",
+      "what_they_do": "The salesperson leaves to check with a manager again and again, to wear you down and make small moves feel like big favors.",
+      "replies": [
+        "I'll wait for the manager's final written number. Please email it.",
+        "I don't need to go back and forth. I'm collecting written prices from several dealers.",
+        "If that's the best number, please put it in writing."
+      ]
+    },
+    {
+      "name": "\"That price was a mistake\"",
+      "what_they_do": "They say the quote or the advertised price was an error, so the number you were given no longer stands.",
+      "replies": [
+        "Please send that correction in writing, with the itemized out-the-door price for a specific VIN.",
+        "I'm working from written numbers only. What is the written number now?",
+        "Can you tell me which line changed?"
+      ]
+    },
+    {
+      "name": "Today-only pressure",
+      "what_they_do": "They say the deal, the rebate or the car will be gone if you do not decide today.",
+      "replies": [
+        "If it's a real offer, it will still be real in writing. Please email it with an expiry date.",
+        "I don't decide the same day. I'll review the written numbers.",
+        "If the car sells, I'll take another VIN at the same price."
+      ]
+    },
+    {
+      "name": "Pre-installed add-ons",
+      "what_they_do": "The car on the lot already has accessories, etching or protection packages added, with a price you did not ask for.",
+      "replies": [
+        "I'm not paying for add-ons. Please remove them or give me a car without them.",
+        "Please itemize each add-on and its price in the written quote.",
+        "The advertised price did not include these. I'll pay the price without them."
+      ]
+    },
+    {
+      "name": "Interest rate markup",
+      "what_they_do": "In dealer financing, the dealer can raise the rate the bank offered and keep the difference.",
+      "replies": [
+        "What rate did the bank approve me at, and what rate are you offering?",
+        "Please put the APR and the loan term in writing.",
+        "I'd like to compare that against other offers before I agree."
+      ]
+    },
+    {
+      "name": "Delivery before financing is final (a \"yo-yo\")",
+      "what_they_do": "They let you drive home, then call days later to say the financing fell through and you must sign worse terms.",
+      "replies": [
+        "I won't take the car until the financing is final and signed.",
+        "If the paperwork changes, I'll return the car and we cancel.",
+        "Please confirm in writing that the deal is final."
+      ]
+    },
+    {
+      "name": "Finance-office add-ons",
+      "what_they_do": "In the finance office they push extras: extended warranty, gap cover, paint protection, tire-and-wheel plans, and so on.",
+      "replies": [
+        "No, thank you. I'm declining all extras.",
+        "Please remove it from the paperwork. I'm not signing anything with extras on it.",
+        "The agreed out-the-door price did not include that."
+      ]
+    },
+    {
+      "name": "Nonrefundable deposit",
+      "what_they_do": "They ask for money up front to hold the car, and call it nonrefundable.",
+      "replies": [
+        "I don't leave deposits. I'll come in when the numbers are agreed in writing.",
+        "If a deposit is needed, it has to be fully refundable, in writing.",
+        "Please hold the car on the written price. I'll sign when I arrive."
+      ]
+    },
+    {
+      "name": "\"The price depends on your credit\"",
+      "what_they_do": "They say the price of the car will change once they see your credit. Credit changes the loan rate, not the price of the car.",
+      "replies": [
+        "Is it the price of the car that changes, or only the interest rate?",
+        "Please put the price of this VIN in writing as a buyer's order. We can talk about the rate separately.",
+        "I'd like the out-the-door price both with and without any rebate that depends on financing with you."
+      ]
+    },
+    {
+      "name": "\"That quote was just an estimate\"",
+      "what_they_do": "They say the number they emailed was only a rough figure, so nothing is promised.",
+      "replies": [
+        "Then please send a buyer's order for a specific VIN, with every line shown.",
+        "Which line is different from the estimate?",
+        "I compare only written, itemized numbers. What is yours?"
+      ]
+    },
+    {
+      "name": "An out-the-door price that assumes a down payment",
+      "what_they_do": "The quote is called out-the-door but only works if you put money down or trade a car in, so it is not the real total.",
+      "replies": [
+        "Out-the-door means the total before any down payment or trade. Please show it that way.",
+        "Please send the total with no down payment and no trade.",
+        "Which line in this quote depends on a down payment?"
+      ]
+    },
+    {
+      "name": "\"We can't put that in writing\"",
+      "what_they_do": "They refuse to email a price, saying it is private, against policy or not allowed.",
+      "replies": [
+        "A buyer's order is a normal document, and I only decide from one. Who can send it?",
+        "You can leave out my personal details. I just need the price and the lines for one VIN.",
+        "Without a written number, I can't compare it fairly with the others."
+      ]
+    },
+    {
+      "name": "Fees raised to cancel a discount",
+      "what_they_do": "A bigger discount shows up, but a processing, prep or other fee grows by about the same amount, so the total barely changes.",
+      "replies": [
+        "I compare the out-the-door total, not the discount. What is the total now?",
+        "Please explain each fee line and why it went up.",
+        "If that fee can't come off, please take the same amount off the selling price."
+      ]
+    },
+    {
+      "name": "Trade-in value cut to pay for a discount",
+      "what_they_do": "They give a better price on the car but offer less for your trade, so the gain disappears.",
+      "replies": [
+        "Let's settle the price of the new car first, with no trade.",
+        "I'll compare your trade offer against other offers separately, after the price is locked.",
+        "Please show the price and the trade value on separate lines."
+      ]
+    },
+    {
+      "name": "Add-ons pitched as required, late in the process",
+      "what_they_do": "After you agree on a price, they say a protection package, etching or warranty is required to get the price or the loan.",
+      "replies": [
+        "Please show me where that is required, in the contract.",
+        "I'm declining all extras. The agreed price did not include them.",
+        "If it's optional, please remove it. If it's required, I'll need that in writing before I go further."
+      ]
+    },
+    {
+      "name": "Verbal promises left out of the contract",
+      "what_they_do": "They promise free service, a repair or a later fix, but none of it appears on the paperwork.",
+      "replies": [
+        "Please add that to the buyer's order under other terms.",
+        "If it isn't written down, I'm not counting it.",
+        "Can you show me the line where that promise appears?"
+      ]
+    },
+    {
+      "name": "A new number at the desk (retrade)",
+      "what_they_do": "You arrive on the emailed price and they offer a higher one, saying an email is not a contract or they are losing money.",
+      "replies": [
+        "I'm here to buy at the written price, or I'll leave.",
+        "Their margin is up to them. The written number is the one I came for.",
+        "Please show me which line changed from your email."
+      ]
+    },
+    {
+      "name": "Doc fee offset",
+      "what_they_do": "They refuse to remove the documentation or processing fee, saying it is fixed for everyone.",
+      "replies": [
+        "If the fee can't come off, please take the same amount off the selling price.",
+        "Please show the out-the-door total with that offset applied.",
+        "I'm not paying advertising, prep, etching or similar fees, so please remove them."
+      ]
+    }
+  ],
+  "phone_scripts": [
+    {
+      "round": 1,
+      "title": "Round 1: get the written price",
+      "goal": "Get them to commit to emailing an itemized out-the-door price on a specific VIN. Do not discuss payment, trade-in or a target price. End the call once they agree.",
+      "opener_incoming": "Thanks for calling! Email is the best way to reach me. Can you send me a written, itemized out-the-door price on a specific VIN?",
+      "opener_callback": "Hi, this is [your name]. You reached out about the [vehicle]. I'd like the itemized out-the-door price by email.",
+      "the_ask": "Please email the out-the-door price: sale price, every fee, tax, title and registration, on one VIN.",
+      "replies": [
+        {
+          "when": "\"Come in and we'll work something out.\"",
+          "say": "I'll come in to test drive and sign once the numbers are agreed in writing. Can you email them today?"
+        },
+        {
+          "when": "\"We can't give prices over email.\"",
+          "say": "I only need the sale price, every fee, tax and the total in writing. Who can email that?"
+        },
+        {
+          "when": "\"What monthly payment are you looking for?\"",
+          "say": "I'm not shopping by payment. I need the out-the-door price."
+        },
+        {
+          "when": "\"Cash or financing?\"",
+          "say": "I'd like the price both with and without any rebate that depends on financing with you. Email works."
+        },
+        {
+          "when": "\"Can you test drive today?\"",
+          "say": "Not today. I'll schedule it once the numbers are in writing."
+        },
+        {
+          "when": "\"What would it take to earn your business today?\"",
+          "say": "A written, itemized out-the-door price on a specific VIN, with every offer I qualify for applied."
+        }
+      ],
+      "if_they_keep_pushing": "I get it. I only work from written numbers. Will you email them?",
+      "close": "Thanks, I'll watch for your email at [your address]. Bye!"
+    },
+    {
+      "round": 2,
+      "title": "Round 2: counter with a written number",
+      "goal": "Get them to commit to emailing a written price that beats your best written offer. Say only the number and 'comparable vehicle'.",
+      "opener_incoming": "Thanks for calling. I'd rather buy from you. Could you email your best itemized out-the-door price on a specific VIN? I have a written offer to compare it with.",
+      "opener_callback": "Hi, this is [your name]. I'd rather buy from you. I have a written out-the-door offer of [best written number] on a comparable vehicle. Can you beat it in writing?",
+      "the_ask": "Please email an itemized out-the-door price on a specific VIN that beats [best written number].",
+      "replies": [
+        {
+          "when": "\"Who gave you that number?\"",
+          "say": "I keep each dealer's quote private, the same as I'd keep yours. It's a written, itemized out-the-door price on a comparable vehicle."
+        },
+        {
+          "when": "\"We can't match that.\"",
+          "say": "I understand. If you can come close, please email your best written number, and I'll compare."
+        },
+        {
+          "when": "\"Come in and we'll work something out.\"",
+          "say": "I'll come in to test drive and sign once the numbers are agreed in writing. Can you email them today?"
+        },
+        {
+          "when": "\"We can't give prices over email.\"",
+          "say": "I only need the sale price, every fee, tax and the total in writing. Who can email that?"
+        },
+        {
+          "when": "\"What monthly payment are you looking for?\"",
+          "say": "I'm not shopping by payment. I need the out-the-door price."
+        },
+        {
+          "when": "\"Cash or financing?\"",
+          "say": "I'd like the price both with and without any rebate that depends on financing with you. Email works."
+        },
+        {
+          "when": "\"Can you test drive today?\"",
+          "say": "Not today. I'll schedule it once the numbers are in writing."
+        },
+        {
+          "when": "\"What would it take to earn your business today?\"",
+          "say": "A written, itemized out-the-door price on a specific VIN, with every offer I qualify for applied."
+        }
+      ],
+      "if_they_keep_pushing": "I only work from written numbers. If you can beat it, email me and I'll look right away.",
+      "close": "Thanks, I'll watch for your email at [your address]. Bye!"
+    },
+    {
+      "round": 3,
+      "title": "Round 3: final bids",
+      "goal": "Get them to commit to one final written price by the deadline. Do not negotiate on the call.",
+      "opener_incoming": "Thanks for calling. I'm asking every dealer for one best and final written price by [deadline]. Could you email yours?",
+      "opener_callback": "Hi, this is [your name]. I'm asking every dealer for one best and final itemized out-the-door price by [deadline]. Can you email yours?",
+      "the_ask": "Please email your best and final itemized out-the-door price on a specific VIN by [deadline]. I'll sign with the lowest.",
+      "replies": [
+        {
+          "when": "\"Who gave you that number?\"",
+          "say": "I keep each dealer's quote private, the same as I'd keep yours. It's a written, itemized out-the-door price on a comparable vehicle."
+        },
+        {
+          "when": "\"We can't match that.\"",
+          "say": "I understand. If you can come close, please email your best written number, and I'll compare."
+        },
+        {
+          "when": "\"Come in and we'll work something out.\"",
+          "say": "I'll come in to test drive and sign once the numbers are agreed in writing. Can you email them today?"
+        },
+        {
+          "when": "\"We can't give prices over email.\"",
+          "say": "I only need the sale price, every fee, tax and the total in writing. Who can email that?"
+        },
+        {
+          "when": "\"What monthly payment are you looking for?\"",
+          "say": "I'm not shopping by payment. I need the out-the-door price."
+        },
+        {
+          "when": "\"Cash or financing?\"",
+          "say": "I'd like the price both with and without any rebate that depends on financing with you. Email works."
+        },
+        {
+          "when": "\"Can you test drive today?\"",
+          "say": "Not today. I'll schedule it once the numbers are in writing."
+        },
+        {
+          "when": "\"What would it take to earn your business today?\"",
+          "say": "A written, itemized out-the-door price on a specific VIN, with every offer I qualify for applied."
+        }
+      ],
+      "if_they_keep_pushing": "I don't negotiate further after the deadline, so please send your best number in writing.",
+      "close": "Thanks, I'll watch for your email at [your address] by [deadline]. Bye!"
+    },
+    {
+      "round": "visit",
+      "title": "Round 4: the visit",
+      "goal": "Go in only with a written round 3 number. Allow about 90 minutes. Check every line against the written number, test drive, push once with the written number, then walk out if they will not beat it. Never discuss monthly payments or financing at the desk. Before leaving, ask for their in-store number as a buyer's order by email.",
+      "opener_incoming": "Thanks for having me. I have a written out-the-door price on [VIN]. Let's check the buyer's order against it.",
+      "opener_callback": "Hi, this is [your name]. I'm coming in on [day] for the [vehicle] on the written quote for [VIN]. Please have the buyer's order ready.",
+      "the_ask": "Please show me the buyer's order for that VIN, and I'll check it line by line against your email.",
+      "replies": [
+        {
+          "when": "\"Let's start over with a new number.\"",
+          "say": "I'm here for the number you wrote. If it changed, please show me which line."
+        },
+        {
+          "when": "\"There's a fee that wasn't in the quote.\"",
+          "say": "It wasn't in the written quote, so I'm not paying it. Please remove it."
+        },
+        {
+          "when": "\"The financing office will go over your options.\"",
+          "say": "I'm only signing the agreed price. No extras."
+        },
+        {
+          "when": "\"Sign today or the price goes up.\"",
+          "say": "Then I'll leave without signing. The written quote stands."
+        },
+        {
+          "when": "\"Let's talk about the monthly payment.\"",
+          "say": "I'm not discussing payments. I only look at the out-the-door price."
+        },
+        {
+          "when": "\"An email isn't a contract, so the price is different here.\"",
+          "say": "I'll buy at the written price or I'll leave."
+        },
+        {
+          "when": "\"Let me talk to my manager.\"",
+          "say": "Certainly. I have about 90 minutes in total."
+        },
+        {
+          "when": "\"If you leave now, I can't hold this price.\"",
+          "say": "I understand. Please email me your best number as a buyer's order, and I'll compare it."
+        }
+      ],
+      "if_they_keep_pushing": "If anything changed from the email, I'll leave and look at it at home.",
+      "close": "Thanks for your time. I'll decide from what's in writing.",
+      "time_limit": "I have about 90 minutes, so let's get through the paperwork.",
+      "push_once": "I have a written out-the-door number of [best written number]. Can you beat it today?",
+      "walkout": [
+        "I appreciate it, but I'm going with the written number I have. Thanks for your time.",
+        "If you can do better, please email me a buyer's order and I'll compare it.",
+        "I'm happy to leave now. Nothing is signed."
+      ],
+      "before_leaving": "Before I go, please email me that number as a buyer's order for this VIN, with every line shown."
+    }
+  ]
+}
