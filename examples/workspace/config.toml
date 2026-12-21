@@ -26,6 +26,9 @@ rank = 1
 target_otd = 31500.0
 walk_away_otd = 33500.0
 base_msrp = 33200.0
+pros = "Roomy back seat; Easy climate buttons"
+cons = "Thick rear pillar"
+drive_notes = "Drove a front-wheel-drive EX. Quiet at highway speed, a bit slow to merge."
 
 [[vehicles]]
 id = "tucson"

@@ -45,7 +45,8 @@ def _toml_scalar(value) -> str:
         return str(value)
     if isinstance(value, list):
         return "[" + ", ".join(_toml_scalar(v) for v in value) + "]"
-    return json.dumps(str(value), ensure_ascii=False)
+    # JSON leaves DEL bare and TOML rejects it, which would make the whole config unreadable.
+    return json.dumps(str(value), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _toml_key(key: str) -> str:
@@ -196,14 +197,16 @@ class Workspace:
     def add_row(self, table: str, fields: dict) -> dict[str, str]:
         _table_spec(table)
         fields = dict(fields)
-        if not str(fields.get("id", "")).strip():
+        if _table_spec(table).id_prefix and not str(fields.get("id", "")).strip():
             hint = str(fields.get("name", "")) if table in ("dealers",) else ""
             fields["id"] = self.next_id(table, hint)
         dealers, vehicles = self._ref_ids()
         row = schema.validate_row(table, fields, dealers, vehicles)
         rows = self.read_table(table)
-        if any(r["id"] == row["id"] for r in rows):
+        if any(_row_key(table, r["id"]) == row["id"] for r in rows):
             raise ValidationError([f"{table} already has id {row['id']!r}"])
+        if table == "specs":
+            _require_one_fact(rows, row)
         rows.append(row)
         self.write_table(table, rows)
         return row
@@ -211,11 +214,14 @@ class Workspace:
     def update_row(self, table: str, row_id: str, changes: dict) -> dict[str, str]:
         _table_spec(table)
         rows = self.read_table(table)
+        row_id = _row_key(table, row_id)
         for index, current in enumerate(rows):
-            if current["id"] == row_id:
+            if _row_key(table, current["id"]) == row_id:
                 merged = {**current, **changes, "id": row_id}
                 dealers, vehicles = self._ref_ids()
                 rows[index] = schema.validate_row(table, merged, dealers, vehicles)
+                if table == "specs":
+                    _require_one_fact(rows[:index] + rows[index + 1 :], rows[index])
                 self.write_table(table, rows)
                 return rows[index]
         raise ValidationError([f"{table} has no id {row_id!r}"])
@@ -223,16 +229,131 @@ class Workspace:
     def delete_row(self, table: str, row_id: str) -> None:
         _table_spec(table)
         rows = self.read_table(table)
-        kept = [r for r in rows if r["id"] != row_id]
+        row_id = _row_key(table, row_id)
+        kept = [r for r in rows if _row_key(table, r["id"]) != row_id]
         if len(kept) == len(rows):
             raise ValidationError([f"{table} has no id {row_id!r}"])
         if table == "dealers":
-            for dependent in ("offers", "messages", "tasks", "trade_offers"):
+            for dependent in ("offers", "messages", "tasks", "trade_offers", "cars"):
                 if any(r["dealer_id"] == row_id for r in self.read_table(dependent)):
                     raise ValidationError([f"dealer {row_id!r} still has {dependent}; delete those first"])
-        if table == "vehicles" and any(r["vehicle_id"] == row_id for r in self.read_table("offers")):
-            raise ValidationError([f"vehicle {row_id!r} still has offers; delete those first"])
+        if table == "vehicles":
+            for dependent in ("offers", "cars", "specs"):
+                if any(r["vehicle_id"] == row_id for r in self.read_table(dependent)):
+                    raise ValidationError([f"vehicle {row_id!r} still has {dependent}; delete those first"])
         self.write_table(table, kept)
+
+    # cars and specs
+    def save_car(self, vin: str, changes: dict, today: date | None = None) -> dict[str, str]:
+        """Change one car, adding its row on the first save: a car known only from offers has none."""
+        key = schema.car_id(vin)
+        rows = self.read_table("cars")
+        current = next((r for r in rows if schema.car_id(r["id"]) == key), None)
+        changes = {k: v for k, v in changes.items() if k != "id"}
+        before = current or {}
+        if "availability" in changes:
+            availability = str(changes["availability"] or "")
+            checked = str(changes.get("checked_on") or "")
+            if not availability:
+                changes["checked_on"] = ""
+            # A form sends back the old date with a new status, and that date vouched for the old one.
+            elif availability != before.get("availability", "") and checked in ("", before.get("checked_on")):
+                changes["checked_on"] = (today or date.today()).isoformat()
+        if current:
+            return self.update_row("cars", key, changes)
+        return self.add_row("cars", {**changes, "id": vin})
+
+    def set_specs(
+        self,
+        values: dict[str, str],
+        source: str,
+        vin: str = "",
+        vehicle_id: str = "",
+        source_url: str = "",
+        checked_on: str = "",
+        today: date | None = None,
+    ) -> tuple[list[dict], list[str]]:
+        """Record facts about one car or model from one source. Returns (rows written, skip notes).
+
+        A fact from a stronger source stays (the owner's above all), so filling from a listing cannot
+        undo a correction. An empty value removes a fact, which only the owner may do. Nothing is
+        written unless every value is valid.
+        """
+        vin_key = schema.car_id(vin) if vin else ""
+        if vin and not vin_key:
+            raise ValidationError([f"vin must be a VIN, got {vin!r}"])
+        rows = self.read_table("specs")
+        dealers, vehicles = self._ref_ids()
+        checked_on = checked_on or (today or date.today()).isoformat()
+        taken = {r["id"] for r in rows}
+        number = 1
+        written, skipped, errors = [], [], []
+        for name, value in values.items():
+            old = next((r for r in rows if r["name"] == name and _subject(r) == (vin_key, vehicle_id)), None)
+            if str(value).strip() == "":
+                if source != "owner":
+                    errors.append(f"{name}: leave an unknown value out; only the owner removes a fact")
+                elif old:
+                    rows.remove(old)
+                continue
+            while f"s{number}" in taken:
+                number += 1
+            fact = {
+                "id": old["id"] if old else f"s{number}",
+                "vehicle_id": vehicle_id,
+                "vin": vin_key,
+                "name": name,
+                "value": value,
+                "source": source,
+                "source_url": source_url,
+                "checked_on": checked_on,
+            }
+            try:
+                row = schema.validate_row("specs", fact, dealers, vehicles)
+            except ValidationError as exc:
+                errors += exc.errors
+                continue
+            if old and _source_rank(old["source"]) > _source_rank(row["source"]):
+                skipped.append(f"{name}: kept {old['value']!r} from {old['source']}")
+                continue
+            if old:
+                rows[rows.index(old)] = row
+            else:
+                taken.add(row["id"])
+                rows.append(row)
+            written.append(row)
+        if errors:
+            raise ValidationError(errors)
+        self.write_table("specs", rows)
+        return written, skipped
+
+    def rename_car(self, old: str, new: str) -> str:
+        """Correct a mistyped VIN on the car, its specs and its offers together."""
+        old_key, new_key = schema.car_id(old), schema.car_id(new)
+        if not old_key or not new_key:
+            raise ValidationError(["give the old and the new VIN"])
+        cars, specs, offers = (self.read_table(t) for t in ("cars", "specs", "offers"))
+        matches_by_table = [
+            [r for r in rows if schema.car_id(r[column]) == old_key]
+            for rows, column in ((cars, "id"), (specs, "vin"), (offers, "vin"))
+        ]
+        if not any(matches_by_table):
+            raise ValidationError([f"no car has VIN {old_key}"])
+        if old_key != new_key and (
+            any(schema.car_id(r["id"]) == new_key for r in cars)
+            or any(schema.car_id(r["vin"]) == new_key for r in specs)
+        ):
+            # Two sets of notes cannot be merged without choosing what to drop.
+            raise ValidationError([f"{new_key} already has its own notes or specs; delete one set first"])
+        for matches, column in zip(matches_by_table, ("id", "vin", "vin"), strict=True):
+            for row in matches:
+                row[column] = new_key
+        for table, rows, matches in zip(
+            ("cars", "specs", "offers"), (cars, specs, offers), matches_by_table, strict=True
+        ):
+            if matches:
+                self.write_table(table, rows)
+        return new_key
 
     # templates
     def template_path(self, round_number: int) -> Path:
@@ -275,6 +396,24 @@ def _table_spec(table: str) -> schema.Table:
     if table not in TABLES:
         raise ValidationError([f"unknown table {table!r}; tables: {', '.join(TABLES)}"])
     return TABLES[table]
+
+
+def _row_key(table: str, row_id: str) -> str:
+    """Car ids are VINs, typed in any case and with spaces."""
+    return schema.car_id(row_id) if table == "cars" else row_id
+
+
+def _subject(spec_row: dict) -> tuple[str, str]:
+    return schema.car_id(spec_row["vin"]), spec_row["vehicle_id"]
+
+
+def _require_one_fact(others: list[dict], row: dict) -> None:
+    if any(r["name"] == row["name"] and _subject(r) == _subject(row) for r in others):
+        raise ValidationError([f"{row['name']} is already recorded there; change that row instead"])
+
+
+def _source_rank(source: str) -> int:
+    return schema.SPEC_SOURCES.index(source) if source in schema.SPEC_SOURCES else -1
 
 
 def _cell(value) -> str:

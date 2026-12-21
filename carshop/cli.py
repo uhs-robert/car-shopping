@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from carshop import analysis, draft, drafts, export, schema
+from carshop import analysis, cars, draft, drafts, export, schema
 from carshop.schema import TABLES, ValidationError
 from carshop.workspace import Workspace, WorkspaceError, resolve_workspace_path
 
@@ -62,6 +62,8 @@ def cmd_status(args) -> int:
         )
         if o["msrp_flag"]:
             print(f"        ! {o['msrp_note']}")
+        if o["car_sold"]:
+            print(f"        ! {analysis.SOLD_WARNING}")
     if not offers:
         print("  none yet")
     print("  (* = best citable offer)")
@@ -179,6 +181,52 @@ def cmd_list(args) -> int:
     return 0
 
 
+def cmd_cars(args) -> int:
+    ws = _workspace(args)
+    if args.cars_command == "rename":
+        print(f"Renamed to {ws.rename_car(args.old, args.new)}")
+        return 0
+    state = cars.with_cars(ws, analysis.build_state(ws))
+    if args.cars_command == "show":
+        car = next((c for c in state["cars"] if c["id"] == schema.car_id(args.vin)), None)
+        if car is None:
+            raise ValidationError([f"no car has VIN {args.vin!r}"])
+        print(json.dumps(car, indent=2) if args.json else cars.render_car_text(state, car))
+        return 0
+    if args.json:
+        print(json.dumps(state["cars"], indent=2))
+        return 0
+    for car in state["cars"]:
+        print(cars.summary_line(state, car))
+    if not state["cars"]:
+        print("(no cars)")
+    return 0
+
+
+def cmd_specs(args) -> int:
+    if args.specs_command == "names":
+        for key, spec in schema.SPECS.items():
+            allowed = " | ".join(spec.get("choices", [])) or spec["kind"]
+            print(
+                f"{key:<18}{spec['label']:<34}{allowed}" + ("  (cars only)" if spec.get("car_only") else "")
+            )
+        return 0
+    ws = _workspace(args)
+    written, skipped = ws.set_specs(
+        _parse_pairs(args.fields),
+        args.source,
+        vin=args.vin or "",
+        vehicle_id=args.vehicle or "",
+        source_url=args.url or "",
+        checked_on=args.date or "",
+    )
+    for row in written:
+        print(f"Set {row['name']}={row['value']} ({row['source']})")
+    for note in skipped:
+        print(f"Skipped {note}")
+    return 0
+
+
 def cmd_add(args) -> int:
     row = _workspace(args).add_row(args.table, _parse_pairs(args.fields))
     print(f"Added {args.table} {row['id']}")
@@ -186,7 +234,12 @@ def cmd_add(args) -> int:
 
 
 def cmd_set(args) -> int:
-    row = _workspace(args).update_row(args.table, args.id, _parse_pairs(args.fields))
+    ws, changes = _workspace(args), _parse_pairs(args.fields)
+    # A car known only from offers has no row yet, and setting something on it adds one.
+    if args.table == "cars":
+        row = ws.save_car(args.id, changes)
+    else:
+        row = ws.update_row(args.table, args.id, changes)
     print(f"Updated {args.table} {row['id']}")
     return 0
 
@@ -298,6 +351,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dealer_id")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_brief)
+
+    p = sub.add_parser("cars", help="every car with a VIN, from offers and from what you saved")
+    cs = p.add_subparsers(dest="cars_command", required=True)
+    c = cs.add_parser("list", help="one line per car")
+    c.add_argument("--json", action="store_true")
+    c = cs.add_parser("show", help="one car's facts, each with its source")
+    c.add_argument("vin")
+    c.add_argument("--json", action="store_true")
+    c = cs.add_parser("rename", help="correct a mistyped VIN on the car, its specs and its offers")
+    c.add_argument("old")
+    c.add_argument("new")
+    p.set_defaults(func=cmd_cars)
+
+    p = sub.add_parser("specs", help="facts about a car or a model, each with its source")
+    ss = p.add_subparsers(dest="specs_command", required=True)
+    ss.add_parser("names", help="the specs that can be recorded")
+    c = ss.add_parser("set", help="record name=value facts; a stronger source is never overwritten")
+    subject = c.add_mutually_exclusive_group(required=True)
+    subject.add_argument("--vin", help="the facts are about this one car")
+    subject.add_argument("--vehicle", metavar="ID", help="the facts are about every car of this model")
+    c.add_argument("--source", required=True, choices=schema.SPEC_SOURCES)
+    c.add_argument("--url", help="page the facts were read from")
+    c.add_argument("--date", help="when they were read (default: today)")
+    c.add_argument("fields", nargs="+", metavar="name=value")
+    p.set_defaults(func=cmd_specs)
 
     p = sub.add_parser("drafts", help="email and phone-script drafts (files in the workspace)")
     ds = p.add_subparsers(dest="drafts_command", required=True)
