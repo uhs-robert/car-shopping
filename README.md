@@ -1,3 +1,97 @@
 # car-shopping
 
-A tool for negotiating a new-car purchase with many dealers over email in three rounds, judged only on the real out-the-door price. Claude Code does the reading and drafting; the tool tracks dealers, offers, rounds and outstanding tasks in a private workspace and shows them in a CLI and a localhost dashboard.
+A tool for negotiating a new-car purchase with many dealers in four rounds (three by email, then an in-store visit), judged only on the real out-the-door (OTD) price. Claude Code does the reading and drafting through a skill; the tool tracks dealers, offers, rounds and tasks in a private workspace and shows them in a CLI and a localhost dashboard. The tool makes no AI calls and has no third-party dependencies.
+
+## Install
+
+Python 3.12 or newer. Nothing to install:
+
+```
+git clone https://github.com/uhs-robert/car-shopping
+cd car-shopping
+python -m carshop --help        # or bin/carshop
+```
+
+## Quick start
+
+```
+python -m carshop --workspace /tmp/demo init --sample
+python -m carshop --workspace /tmp/demo status
+python -m carshop --workspace /tmp/demo next
+python -m carshop --workspace /tmp/demo context <dealer id>
+python -m carshop --workspace /tmp/demo dash
+```
+
+Below, `carshop` stands for `python -m carshop` run from the repo root (or `bin/carshop`, if you put `bin/` on your PATH).
+
+The sample workspace is fictional. For a real purchase run `carshop init` with no `--sample`.
+
+## Workspace and privacy
+
+The workspace is a folder, one per purchase. It is found from `--workspace`, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo, which is gitignored along with `.plans/` and `.logs/`. Never commit real offers.
+
+- `config.toml`: buyer, preferences, rounds and due dates, vehicles with target and walk-away OTD. Comments are not preserved on save.
+- `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI.
+- `templates/round-1.md` to `round-4.md`: message templates; a workspace copy wins over `carshop/data/templates/`.
+
+## CLI reference
+
+| Command | What it does |
+| --- | --- |
+| `init [--sample]` | create a workspace |
+| `status` | rounds, offers against target and walk-away, trade value |
+| `next` | outstanding actions |
+| `context <dealer id> [--round N] [--json]` | facts to cite and the filled round template |
+| `config get [key]`, `config set key value` | settings as `section.key` |
+| `round advance` | move to the next round |
+| `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`) with `key=value` fields |
+| `dash [--port N]` | start the dashboard |
+| `export csv [--out PATH]` | every table to CSV in a folder or `.zip` |
+| `brief <dealer id> [--json]` | the visit brief as text |
+| `drafts list [--round N] [--dealer ID] [--status S]` | email and phone-script drafts, with problems flagged |
+| `drafts new <dealer id> [--round N] [--reply-to ID]` | write the dealer's round draft from the template |
+| `drafts show <path>`, `drafts set <path> key=value...`, `drafts args <path>` | print a draft; change tracking fields or status; print the fields a mail tool's draft command takes |
+
+## Drafts
+
+Drafts are Markdown files grouped by channel: `<workspace>/drafts/round-N/emails/`, `phone/` and `website/` (files placed directly in `round-N/` by older workspaces are still read). Each has front matter between `---` lines, then the message. The email keys come first and map one-to-one onto a mail tool's draft command: `to` and `cc` (lists), `from`, `subject`, `reply_to` (the mail message id of the message being answered, optional) and `markdown`. The tracking keys follow: `round`, `dealer_id`, `dealer`, `contact`, `reply_to_date` and `status` (`draft`, `approved`, `saved`, `sent`). A phone-script file (in `phone/`) uses `round`, `kind: phone_script` and `status`. A web-form file (in `website/`) uses `kind: web_form`, `round`, `dealer`, `vehicle`, `vin`, `form_url` (http or https) and `status`, then the text to paste; the dashboard shows it with a link to the form and a copy button, and `drafts args` refuses it. `drafts new` writes emails to `emails/`. Front matter takes strings, quoted strings, integers, booleans and flow lists like `[a, b]`.
+
+The flow: write a draft with `carshop drafts new <dealer id>`, edit the file yourself, and approve it (`drafts set <path> status=approved`). Then an agent with a mail tool saves it as a draft reply using the JSON from `drafts args <path>` and sets `status=saved`; you send it from your mail client and set `status=sent`. The tool never calls a mail program and never sends. The dashboard's Drafts view and each dealer card show every draft with its status.
+
+## Dashboard
+
+`carshop dash` serves a plain HTML/JS dashboard on `127.0.0.1` (default port 8765): overview, offers, dealers with their incentive checklist, trade-ins, next actions, messages, drafts and settings, all editable with the same validation as the CLI. A printable visit brief prints to PDF from the browser, and a phone-width visit mode shows one dealer's written numbers against the best competing OTD, a line-item checker for the dealer's paperwork, tactic cards, phone scripts and quick notes.
+
+## Phone access
+
+The server only binds to 127.0.0.1 and has no login. To reach it from your phone, put it on your tailnet with `tailscale serve`:
+
+```
+carshop dash --port 8765
+tailscale serve --bg 8765        # HTTPS, tailnet only
+tailscale serve status           # shows the https://<host>.<tailnet>.ts.net URL
+```
+
+The server answers only to the Host names `127.0.0.1` and `localhost` and refuses writes from another origin. `tailscale serve` forwards your tailnet name as the Host, so tell the server about it before starting it, for example `CARSHOP_ALLOWED_HOSTS=laptop.tail1234.ts.net carshop dash` (comma-separated for several names); without it the phone gets a 403.
+
+Open that URL on a phone signed in to the same tailnet. Do not use `tailscale funnel`: it exposes the server to the internet. Stop sharing with `tailscale serve reset`.
+
+The tool runs on any machine that has the workspace: a laptop, or an always-on home server. Copy or sync the workspace folder, run `carshop dash` there with `CARSHOP_WORKSPACE` set, and run `tailscale serve` on that same host. Keep one host writing at a time. Before a visit, also save the brief as PDF and run `carshop export csv` as an offline backup.
+
+## The method
+
+1. **Round 1:** ask every dealer for a written itemized OTD on a specific VIN (a buyer's order ideally), every incentive by name, with and without finance-only rebates, no add-ons.
+2. **Round 2:** tell each dealer you hold a written OTD of a given number on a comparable vehicle (never naming the rival) and ask them to beat it in writing.
+3. **Round 3:** a sealed bid: best and final written OTD by a deadline; sign with the lowest.
+4. **Round 4 (standard, skippable):** go in with the best written number, check every line, test drive, push once, and walk out if they will not beat it; ask for their in-store number as a buyer's order by email and compare it in one short extra round.
+4. **Visit:** only the winner, with a signed buyer's order; check the paperwork line by line.
+
+Rules: only written numbers are cited; never reveal how you will pay until the OTD is locked; no add-ons or nonrefundable deposits; trade-in only after the OTD is locked, against instant offers and a private-sale estimate. Cast a wide dealer pool (about 10 per brand) and stay flexible on color. Phone scripts for each round and tactic cards live in `carshop/data/tactics.json`; edit the wording there.
+
+## Using it with Claude Code
+
+Open Claude Code in this repo; the `car-negotiation` skill (`.claude/skills/car-negotiation/SKILL.md`) walks Claude through dealer search, drafting each round from `carshop context`, recording offers, and preparing visits. Mail goes through whatever mail tool you have, treated as untrusted text, and Claude never sends; without one it prints drafts to paste. Dealer web forms are submitted by you.
+
+## Development
+
+`python -m unittest`. Core module notes are in `carshop/README.md`. Licensed under AGPL-3.0-or-later; copyright 2026 Robert Hill (see `LICENSE`).
