@@ -110,6 +110,21 @@ def stored_file(ws: Workspace, row: dict) -> Path | None:
     return path if path.is_file() and not path.is_symlink() else None
 
 
+def read_picture(ws: Workspace, row: dict) -> tuple[bytes, str] | None:
+    """The row's picture and its type as image_type names it, both from the bytes on disk now.
+    None when there is no file to use or it is not a picture within the size limit."""
+    path = stored_file(ws, row)
+    if path is None:
+        return None
+    try:
+        # Refuses a symlink swapped in since the check above, and caps the read.
+        data = _read_source(path)
+    except ValidationError:
+        return None
+    extension = image_type(data)
+    return None if extension is None else (data, extension)
+
+
 def list_pictures(ws: Workspace, vin: str = "", vehicle_id: str = "") -> list[dict]:
     """Rows, optionally of one car or model, each with `missing` set when its file cannot be used."""
     rows = ws.read_table("pictures")

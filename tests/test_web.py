@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
+import http.client
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -16,6 +20,7 @@ from pathlib import Path
 from carshop import schema
 from carshop.web import server
 from carshop.workspace import Workspace
+from tests.test_pictures import JPEG, PNG, WEBP
 
 JSON = "application/json"
 
@@ -252,6 +257,14 @@ class SocketTests(ApiTestCase):
         self.assertEqual(response.status, 500)
         self.assertIn("disk gone", body["errors"][0])
 
+    def test_an_os_error_answer_gives_the_reason_without_the_path(self):
+        failure = PermissionError(errno.EACCES, "Permission denied", str(self.ws.path / "pictures.csv"))
+        with unittest.mock.patch.object(Workspace, "read_table", side_effect=failure):
+            for path in ("/api/tasks", "/pictures/p1"):
+                response, body = self.call("GET", path)
+                self.assertEqual(response.status, 500, path)
+                self.assertEqual(body["errors"], ["server error: Permission denied"], path)
+
     def test_rebinding_host_and_cross_site_write_get_403_over_the_socket(self):
         httpd = server.make_server(self.ws, port=0)
         self.addCleanup(httpd.server_close)
@@ -275,6 +288,144 @@ class SocketTests(ApiTestCase):
         write = {"Content-Type": JSON, "Origin": "http://evil.example"}
         self.assertEqual(code("/api/tasks", write, b'{"title": "x"}'), 403)
         self.assertEqual(len(self.ws.read_table("tasks")), before)
+
+
+class PictureRouteTests(ApiTestCase):
+    """Over a socket, so paths and headers arrive as a browser or an attacker would send them."""
+
+    def setUp(self):
+        super().setUp()
+        httpd = server.make_server(self.ws, port=0)
+        self.addCleanup(httpd.server_close)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(httpd.shutdown)
+        self.port = httpd.server_address[1]
+        self.file = self.ws.pictures_dir / "p1.png"
+        self.secret = self.ws.path.parent / "secret.png"
+        self.secret.write_bytes(PNG)
+
+    def request(self, path, method="GET", headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request(method, path, headers=headers or {})
+        response = conn.getresponse()
+        return response, response.read()
+
+    def set_file(self, name):
+        rows = self.ws.read_table("pictures")
+        rows[0]["file"] = name
+        self.ws.write_table("pictures", rows)
+
+    def assert_not_found(self, path="/pictures/p1"):
+        response, body = self.request(path)
+        self.assertEqual(response.status, 404, path)
+        self.assertNotIn(b"PNG", body, path)
+        self.assertNotIn(str(self.ws.path).encode(), body, path)
+
+    def test_picture_is_served_with_its_headers(self):
+        response, body = self.request("/pictures/p1")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(body, self.file.read_bytes())
+        expected = {
+            "Content-Type": "image/png",
+            "Content-Length": str(len(body)),
+            "X-Content-Type-Options": "nosniff",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Content-Security-Policy": "default-src 'none'",
+            "Cache-Control": "no-cache",
+            "ETag": f'"{hashlib.sha256(body).hexdigest()}"',
+        }
+        self.assertEqual({name: response.headers[name] for name in expected}, expected)
+
+    def test_type_and_bytes_are_read_from_the_file_at_each_request(self):
+        for data, kind in ((JPEG, "image/jpeg"), (WEBP, "image/webp"), (PNG, "image/png")):
+            self.file.write_bytes(data)
+            response, body = self.request("/pictures/p1")
+            self.assertEqual((response.headers["Content-Type"], body), (kind, data))
+
+    def test_a_browser_holding_the_current_bytes_gets_an_empty_304(self):
+        first, body = self.request("/pictures/p1")
+        etag = first.headers["ETag"]
+        for held in (etag, f"W/{etag}", f'"other", {etag}', "*"):
+            with self.subTest(held):
+                response, sent = self.request("/pictures/p1", headers={"If-None-Match": held})
+                self.assertEqual((response.status, sent), (304, b""))
+                for name in ("ETag", "Cache-Control", "X-Content-Type-Options", "Content-Security-Policy"):
+                    self.assertEqual(response.headers[name], first.headers[name], name)
+        response, sent = self.request("/pictures/p1", headers={"If-None-Match": '"other", W/"older"'})
+        self.assertEqual((response.status, sent), (200, body))
+
+    def test_changed_or_refused_bytes_are_never_a_304(self):
+        held = {"If-None-Match": self.request("/pictures/p1")[0].headers["ETag"]}
+        self.file.write_bytes(JPEG)
+        response, sent = self.request("/pictures/p1", headers=held)
+        self.assertEqual((response.status, sent), (200, JPEG))
+        self.file.write_bytes(b"<html>")
+        for tag in (held["If-None-Match"], f'"{hashlib.sha256(b"<html>").hexdigest()}"', "*"):
+            self.assertEqual(self.request("/pictures/p1", headers={"If-None-Match": tag})[0].status, 404, tag)
+
+    def test_a_file_that_is_not_a_usable_picture_is_refused(self):
+        too_big = JPEG + bytes(schema.MAX_PICTURE_BYTES)
+        for data in (b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"<html>", PNG[:-4], b"", too_big):
+            with self.subTest(size=len(data), start=data[:5]):
+                self.file.write_bytes(data)
+                self.assert_not_found()
+
+    def test_a_path_in_the_request_is_never_opened(self):
+        for path in (
+            "/pictures/../../secret.png",
+            "/pictures/..%2f..%2fsecret.png",
+            "/pictures/%2e%2e%2f%2e%2e%2fsecret.png",
+            "/pictures/%252e%252e%252fsecret.png",
+            "/pictures/..%5c..%5csecret.png",
+            "/pictures/%2f" + str(self.secret).lstrip("/"),
+            "/pictures/p1.png",
+            "/pictures/p1%00",
+        ):
+            self.assert_not_found(path)
+
+    def test_unknown_empty_and_non_numeric_ids_are_not_found(self):
+        for path in (
+            "/pictures/p999",
+            "/pictures/",
+            "/pictures",
+            "/pictures/abc",
+            "/pictures/1",
+            "/pictures/P1",
+        ):
+            self.assert_not_found(path)
+
+    def test_a_row_naming_a_file_outside_the_folder_is_refused(self):
+        for name in ("../../secret.png", str(self.secret), "../pictures.csv", ""):
+            with self.subTest(name):
+                self.set_file(name)
+                self.assert_not_found()
+
+    def test_a_missing_file_is_not_found(self):
+        self.file.unlink()
+        self.assert_not_found()
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "needs symlinks")
+    def test_a_symlinked_file_or_folder_is_refused(self):
+        self.file.unlink()
+        self.file.symlink_to(self.secret)
+        self.assert_not_found()
+        folder = self.ws.pictures_dir
+        moved = folder.rename(folder.with_name("moved"))
+        folder.symlink_to(moved, target_is_directory=True)
+        self.assert_not_found("/pictures/p2")
+
+    def test_bad_host_is_refused(self):
+        response, body = self.request("/pictures/p1", headers={"Host": "evil.example"})
+        self.assertEqual(response.status, 403)
+        self.assertNotIn(b"PNG", body)
+
+    def test_other_methods_are_refused_as_elsewhere(self):
+        for method, status in (("POST", 405), ("PUT", 405), ("DELETE", 405), ("HEAD", 501)):
+            self.assertEqual(self.request("/pictures/p1", method)[0].status, status, method)
+        self.assertTrue(self.file.is_file())
 
 
 if __name__ == "__main__":

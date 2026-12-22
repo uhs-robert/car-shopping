@@ -8,9 +8,11 @@ DNS rebinding) and writes must be application/json from the server's own origin 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import os
+import re
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -18,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from carshop import analysis, cars, draft, drafts, export, schema
+from carshop import analysis, cars, draft, drafts, export, pictures, schema
 from carshop.schema import TABLES, ValidationError
 from carshop.workspace import Workspace
 
@@ -31,6 +33,14 @@ ALLOWED_HOSTS_ENV = "CARSHOP_ALLOWED_HOSTS"
 WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 # The per-dealer pages (/visit/<dealer id>, /brief/<dealer id>) are static; the page reads the id from its URL.
 PAGES_BY_DEALER = {"visit": "visit.html", "brief": "brief.html"}
+PICTURE_CONTENT_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+PICTURE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Content-Security-Policy": "default-src 'none'",
+    # The browser asks every time, since the same address can later name other bytes.
+    "Cache-Control": "no-cache",
+}
 
 
 @dataclass
@@ -166,6 +176,28 @@ def _static(path: str) -> Response:
     return Response(200, target.read_bytes(), content_type, {"Cache-Control": "no-cache"})
 
 
+def _picture(ws: Workspace, picture_id: str) -> Response:
+    """The request only picks a row; the path comes from the table, through pictures.stored_file."""
+    row = next((r for r in ws.read_table("pictures") if r["id"] == picture_id), None)
+    picture = pictures.read_picture(ws, row) if row else None
+    if picture is None:
+        return _error(404, "not found")
+    data, extension = picture
+    etag = f'"{hashlib.sha256(data).hexdigest()}"'
+    return Response(200, data, PICTURE_CONTENT_TYPES[extension], {**PICTURE_HEADERS, "ETag": etag})
+
+
+def _revalidate(response: Response, if_none_match: str) -> Response:
+    """A bodyless 304 when the browser already holds what is about to be sent."""
+    etag = response.headers.get("ETag")
+    if response.status != 200 or etag is None:
+        return response
+    # Taking only the quoted part drops any W/, which gives the weak comparison this header uses.
+    if if_none_match.strip() != "*" and etag not in re.findall(r'"[^"]*"', if_none_match):
+        return response
+    return Response(304, headers=response.headers)
+
+
 def _route_api(ws: Workspace, method: str, parts: list[str], query: dict, body) -> Response:
     head = parts[0] if parts else ""
     if method == "GET":
@@ -282,6 +314,8 @@ def dispatch(
             parts = [p for p in path.split("/") if p]
             if len(parts) == 2 and parts[0] in PAGES_BY_DEALER:
                 return _static(PAGES_BY_DEALER[parts[0]])
+            if len(parts) == 2 and parts[0] == "pictures":
+                return _picture(ws, parts[1])
             return _static(path)
         parts = [p for p in path[len("/api/") :].split("/") if p]
         body = None
@@ -302,7 +336,9 @@ def dispatch(
         return _error(404, f"not found: {exc.args[0] if exc.args else ''}")
     except (OSError, ValueError) as exc:
         # An unexpected failure becomes a JSON error instead of a dropped connection.
-        return _error(500, f"server error: {exc}")
+        # An OSError's full text names the file by its path, so only its reason is sent.
+        reason = getattr(exc, "strerror", None) or exc
+        return _error(500, f"server error: {reason}")
 
 
 def make_handler(ws: Workspace):
@@ -326,9 +362,12 @@ def make_handler(ws: Workspace):
             else:
                 data = self.rfile.read(length) if length else b""
                 response = dispatch(ws, self.command, self.path, data, self.headers.get("Content-Type", ""))
+            if self.command == "GET":
+                response = _revalidate(response, ",".join(self.headers.get_all("If-None-Match", [])))
             self.send_response(response.status)
-            self.send_header("Content-Type", response.content_type)
-            self.send_header("Content-Length", str(len(response.body)))
+            if response.status != 304:
+                self.send_header("Content-Type", response.content_type)
+                self.send_header("Content-Length", str(len(response.body)))
             for name, value in response.headers.items():
                 self.send_header(name, value)
             self.end_headers()
@@ -343,8 +382,13 @@ def make_handler(ws: Workspace):
     return Handler
 
 
+class DashboardServer(ThreadingHTTPServer):
+    # Each picture takes its own connection, and past the default queue of 5 a burst stalls for a second.
+    request_queue_size = 64
+
+
 def make_server(ws: Workspace, port: int = 8765) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((HOST, port), make_handler(ws))
+    return DashboardServer((HOST, port), make_handler(ws))
 
 
 def serve(ws: Workspace, port: int = 8765) -> None:
