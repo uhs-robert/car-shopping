@@ -305,15 +305,25 @@ def _download(url: str) -> bytes:
     final: nothing here retries or changes what it sends."""
     deadline = time.monotonic() + _DOWNLOAD_SECONDS
     on_https = False
+    location = None
     for _ in range(_MAX_REDIRECTS + 1):
-        scheme, host, port, target = _split_address(url)
-        if on_https and scheme != "https":
-            raise ValidationError([f"refusing a redirect from https to http. {_BY_HAND}"])
+        try:
+            if location is not None:
+                url = _join_address(url, location)
+            scheme, host, port, target = _split_address(url)
+            if on_https and scheme != "https":
+                raise ValidationError(["it goes from https to http"])
+            addresses = _public_addresses(host, port)
+        except ValidationError as exc:
+            if location is None:
+                raise
+            # The address at fault is the site's, not the one that was typed.
+            reason = f"the site redirected to an address the tool does not follow: {exc.errors[0]}"
+            raise ValidationError([f"{reason}. {_BY_HAND}"]) from None
         on_https = scheme == "https"
-        body, location = _request(scheme, host, port, target, deadline)
+        body, location = _request(scheme, host, port, target, addresses, deadline)
         if location is None:
             return body
-        url = _join_address(url, location)
     raise ValidationError([f"the site redirected more than {_MAX_REDIRECTS} times. {_BY_HAND}"])
 
 
@@ -368,16 +378,21 @@ def _is_public(address: str) -> bool:
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
-def _connect(host: str, port: int, deadline: float) -> socket.socket:
-    """A socket to an address that was checked. Connecting to the checked address itself, not to
-    the name again, keeps a second DNS answer from pointing somewhere else."""
+def _public_addresses(host: str, port: int) -> list[tuple]:
+    """What `host` resolves to, as getaddrinfo entries, only if every one of them is public."""
     try:
         found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         raise ValidationError([f"cannot find the host {host}"]) from None
     if not all(_is_public(entry[4][0]) for entry in found):
         raise ValidationError([f"refusing {host}: it is not a public internet address"])
-    for family, kind, protocol, _, address in found:
+    return found
+
+
+def _connect(host: str, addresses: list[tuple], deadline: float) -> socket.socket:
+    """A socket to one of the checked `addresses`. Connecting to those, not to the name again,
+    keeps a second DNS answer from pointing somewhere else."""
+    for family, kind, protocol, _, address in addresses:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -404,11 +419,11 @@ def _cut_connection(sock: socket.socket) -> None:
 
 
 def _request(
-    scheme: str, host: str, port: int, target: str, deadline: float
+    scheme: str, host: str, port: int, target: str, addresses: list[tuple], deadline: float
 ) -> tuple[bytes, str | None]:
     """One GET: the body, or where the site redirects to. http.client reads no proxy settings and
     keeps no cookies."""
-    sock = _connect(host, port, deadline)
+    sock = _connect(host, addresses, deadline)
     # A socket timeout restarts with every byte, so a slow drip is ended from outside. The duplicate
     # still reaches the connection after TLS has wrapped the original.
     duplicate = sock.dup()

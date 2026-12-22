@@ -339,10 +339,18 @@ class RedirectTests(DownloadTestCase):
             ("user name", "http://me@cars.test/car.png"),
             ("control characters", "/a\tb"),
             ("not valid", "http://[::1/car.png"),
+            ("control characters", "/\x1b[2J.png"),
+            ("cannot find", "http://nowhere.invalid/car.png"),
         ):
-            self.routes["/go"] = redirect(location)
-            self.assert_fetch_refused(message, f"{self.base}/go")
+            with self.subTest(location=location):
+                self.routes["/go"] = redirect(location)
+                text = self.assert_fetch_refused(message, f"{self.base}/go")
+                self.assert_blames_the_redirect(text)
         self.assertEqual(set(self.connected), {STUB})
+
+    def assert_blames_the_redirect(self, text: str) -> None:
+        self.assertIn("the site redirected to an address the tool does not follow", text)
+        self.assertEqual(text.count("add it with --file"), 1, text)
 
     def test_a_loop_ends(self):
         for status in (301, 302, 303, 307, 308):
@@ -388,7 +396,9 @@ class TlsTests(DownloadTestCase):
     def test_http_may_move_to_https_but_never_back(self):
         self.trust_the_stub()
         self.routes["/down"] = redirect(f"{self.base}/car.png")
-        self.assert_fetch_refused("from https to http", f"{self.url}/down")
+        text = self.assert_fetch_refused("from https to http", f"{self.url}/down")
+        self.assertIn("the site redirected to an address the tool does not follow", text)
+        self.assertIn("add it with --file", text)
         self.assertEqual(self.stub.requests, [])
         self.routes["/up"] = redirect(f"{self.url}/car.png")
         self.fetch(f"{self.base}/up")
