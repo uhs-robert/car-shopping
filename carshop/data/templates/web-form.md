@@ -1,0 +1,1 @@
+Hi, my name is {{first_name}} and I am looking for a {{vehicle}}. Please email me the total out the door price for one you have, with the VIN and every fee and tax listed. Please leave out any add ons.

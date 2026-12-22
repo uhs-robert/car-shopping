@@ -15,14 +15,17 @@ status: sent
 
 Hi Chris,
 
-I'm Sam, shopping for a 2027 Kia Sportage EX and collecting written prices from several dealers. I'll buy from whoever gives me the best written out-the-door price, so could you email me the following?
+I'm Sam, looking for a 2027 Kia Sportage EX and gathering written prices from a few dealers.
 
-1. A specific vehicle (VIN) you have or can get, with an itemized out-the-door price: sale price, tax, title and registration, and every dealer fee. A buyer's order for that VIN is ideal.
-2. Every rebate or offer I might qualify for, listed by name. That includes any for current owners of your brand, for people switching from another brand, and for military, first responders and recent graduates.
-3. The out-the-door price both with and without any rebate that only applies if I finance through you. If financing is part of either number, please include the APR and the loan term.
-4. No add-ons, please: no pre-installed accessories, etching, protection packages or similar.
+Could you email me a specific VIN you have or can get, with a buyer's order that lists every line: the selling price, each discount, each fee, tax, title and registration? I'd like the out-the-door total (before any down payment or trade) both with and without any rebate that depends on financing through you. Typed in the email or as a PDF is fine. Please also attach a photo or PDF of the window sticker for that VIN.
 
-I'm happy to come in for a test drive and to sign once we've agreed on the numbers in writing. Email is the best way to reach me.
+If financing is part of either number, please include the APR, the loan term, the minimum amount I'd have to finance and any charge or condition for paying the loan off early.
+
+I may also qualify for offers as a current owner of your brand, or through military, first responder or recent graduate programs, so please apply anything that fits.
+
+I'm not interested in add-ons, so please leave them out.
+
+Once we land on numbers that work, I'm ready to come in, test drive and sign.
 
 Thanks,
 Sam
