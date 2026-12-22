@@ -49,7 +49,7 @@ actions [{dealer_id, round, kind, text}]   kinds: first_contact, follow_up, ask_
 ### Cars and models (added by `with_cars`)
 
 ```
-spec_list [{key, label, kind, choices?, unit?, level, car_only?}]
+spec_list [{key, label, kind, choices?, unit?, group, car_only?}]
 cars [{id, vin_complete, vehicle_id, dealer_id, quoted_by, listing_url, availability, checked_on, checked_days, stale,
        interest, pros [str], cons [str], drive_notes, saved (the stored row), days_on_lot, msrp, msrp_source, msrp_disagrees,
        offer_ids, best_offer, other_offer, advertised, specs {key: fact}}]
