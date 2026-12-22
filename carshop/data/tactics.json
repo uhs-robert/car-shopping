@@ -269,8 +269,12 @@
           "say": "I never say which dealer a quote came from. It's a written, itemized out-the-door price on a [vehicle], [with / without] financing through the dealer who quoted it."
         },
         {
-          "when": "\"Show me the quote.\" or \"My manager has to see it.\"",
+          "when": "\"Show me the quote.\" or \"My manager has to see it.\" Their total has no conditions.",
           "say": "I have your total, so you don't need the other quote. If you can go lower, please email me the new one."
+        },
+        {
+          "when": "\"Show me the quote.\" Their total is marked 'subject to seeing the competing quote'.",
+          "say": "If yours is the total I choose, I'll show you a copy with the dealer's name covered before I sign. If you can go lower, please email me the new total."
         },
         {
           "when": "\"We'll beat any price.\"",
