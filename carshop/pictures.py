@@ -70,13 +70,18 @@ def add_picture_from_url(
     today: date | None = None,
 ) -> dict[str, str]:
     """Download the picture at `url` and record it, with `url` as its source when no page is given."""
+    _split_address(url)
+    source_url = source_url.strip() or url
+    # A mistake should not contact the site. _store checks again under the lock; the number and
+    # extension here only stand in for the ones it will choose.
+    _new_row(ws, ws.read_table("pictures"), 1, "jpg", view, vin, vehicle_id, source_url, credit, today)
     data = _download(url)
     extension = image_type(data)
     if extension is None:
         raise ValidationError(
             [f"the address did not return a complete JPEG, PNG or WebP picture. {_BY_HAND}"]
         )
-    return _store(ws, data, extension, view, vin, vehicle_id, source_url.strip() or url, credit, today)
+    return _store(ws, data, extension, view, vin, vehicle_id, source_url, credit, today)
 
 
 def _store(
@@ -96,29 +101,46 @@ def _store(
             raise ValidationError([f"{folder} is a symlink; pictures need a real folder"])
         rows = ws.read_table("pictures")
         number = _highest_number(ws, rows) + 1
-        row = schema.validate_row(
-            "pictures",
-            {
-                "id": f"p{number}",
-                "vehicle_id": vehicle_id,
-                "vin": vin,
-                "view": view,
-                "file": f"p{number}.{extension}",
-                "source_url": source_url,
-                "credit": credit,
-                "saved_on": (today or date.today()).isoformat(),
-            },
-            vehicle_ids={v["id"] for v in ws.read_table("vehicles")},
-        )
-        subject = _subject(row)
-        if sum(_subject(r) == subject for r in rows) >= schema.MAX_PICTURES:
-            raise ValidationError(
-                [f"already {schema.MAX_PICTURES} pictures there; remove one before adding another"]
-            )
+        row = _new_row(ws, rows, number, extension, view, vin, vehicle_id, source_url, credit, today)
         folder.mkdir(exist_ok=True)
         _write_durably(folder / LAST_ID_FILE, str(number).encode())
         _write_durably(folder / row["file"], data)
         ws.write_table("pictures", [*rows, row])
+    return row
+
+
+def _new_row(
+    ws: Workspace,
+    rows: list[dict],
+    number: int,
+    extension: str,
+    view: str,
+    vin: str,
+    vehicle_id: str,
+    source_url: str,
+    credit: str,
+    today: date | None,
+) -> dict[str, str]:
+    """The record for one more picture, or ValidationError if `rows` cannot take it."""
+    row = schema.validate_row(
+        "pictures",
+        {
+            "id": f"p{number}",
+            "vehicle_id": vehicle_id,
+            "vin": vin,
+            "view": view,
+            "file": f"p{number}.{extension}",
+            "source_url": source_url,
+            "credit": credit,
+            "saved_on": (today or date.today()).isoformat(),
+        },
+        vehicle_ids={v["id"] for v in ws.read_table("vehicles")},
+    )
+    subject = _subject(row)
+    if sum(_subject(r) == subject for r in rows) >= schema.MAX_PICTURES:
+        raise ValidationError(
+            [f"already {schema.MAX_PICTURES} pictures there; remove one before adding another"]
+        )
     return row
 
 

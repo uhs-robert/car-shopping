@@ -394,6 +394,51 @@ class TlsTests(DownloadTestCase):
         self.fetch(f"{self.base}/up")
 
 
+class MistakeTests(DownloadTestCase):
+    """What can be known to be wrong without the picture never reaches the site."""
+
+    def assert_no_request(self, message: str, view: str = "listing", **fields) -> None:
+        url = f"{self.base}/car.png"
+        with self.assertRaises(ValidationError) as caught:
+            pictures.add_picture_from_url(self.ws, url, view, **fields)
+        self.assertIn(message, str(caught.exception))
+        self.assertEqual((self.stub.requests, self.lookups, self.connected), ([], [], []))
+
+    def test_a_wrong_car_model_view_or_page(self):
+        for message, fields in (
+            ("must be a VIN", {"vin": "TBD"}),
+            ("not a known vehicle", {"vehicle_id": "nope", "view": "exterior"}),
+            ("exactly one", {}),
+            ("view must be", {"vin": VIN, "view": "top"}),
+            ("a car (vin) takes listing", {"vin": VIN, "view": "exterior"}),
+            ("a model (vehicle_id) takes", {"vehicle_id": "suv"}),
+            ("http", {"vin": VIN, "source_url": "javascript:alert(1)"}),
+        ):
+            with self.subTest(message):
+                self.assert_no_request(message, **fields)
+        self.assert_nothing_stored()
+
+    def test_a_full_set(self):
+        for _ in range(schema.MAX_PICTURES):
+            self.add()
+        self.assert_no_request("already 8", vin=VIN)
+        self.assertEqual(len(self.ids()), schema.MAX_PICTURES)
+
+    def test_the_limit_is_checked_again_when_saving(self):
+        for _ in range(schema.MAX_PICTURES - 1):
+            self.add()
+
+        def filled_meanwhile(request):
+            self.add()
+            respond()(request)
+
+        self.routes["/car.png"] = filled_meanwhile
+        with self.assertRaises(ValidationError) as caught:
+            self.fetch(f"{self.base}/car.png")
+        self.assertIn("already 8", str(caught.exception))
+        self.assertEqual(len(self.ids()), schema.MAX_PICTURES)
+
+
 class CommandTests(DownloadTestCase):
     def add(self, *origin: str) -> tuple[int, str]:
         return self.cli("pictures", "add", "--vin", VIN, "--view", "listing", *origin)
