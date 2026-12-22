@@ -23,6 +23,9 @@ from carshop.schema import TABLES, ValidationError
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_WORKSPACE = REPO_ROOT / "examples" / "workspace"
 DEFAULT_TEMPLATES = Path(__file__).resolve().parent / "data" / "templates"
+CONFIRM_TEMPLATE = "round-2-confirm"
+WEB_FORM_TEMPLATE = "web-form"
+EXTRA_TEMPLATES = (CONFIRM_TEMPLATE, WEB_FORM_TEMPLATE)
 ENV_VAR = "CARSHOP_WORKSPACE"
 
 
@@ -429,14 +432,15 @@ class Workspace:
         return new_key
 
     # templates
-    def template_path(self, round_number: int) -> Path:
-        return self.path / "templates" / f"round-{round_number}.md"
+    def template_path(self, name: int | str) -> Path:
+        """`name` is a round number or one of EXTRA_TEMPLATES."""
+        return self.path / "templates" / _template_file(name)
 
-    def read_template(self, round_number: int) -> str:
-        path = self.template_path(round_number)
+    def read_template(self, name: int | str) -> str:
+        path = self.template_path(name)
         if path.is_file():
             return path.read_text(encoding="utf-8")
-        fallback = DEFAULT_TEMPLATES / f"round-{round_number}.md"
+        fallback = DEFAULT_TEMPLATES / _template_file(name)
         return fallback.read_text(encoding="utf-8") if fallback.is_file() else ""
 
     # creation
@@ -457,12 +461,16 @@ class Workspace:
         self._copy_default_templates()
 
     def _copy_default_templates(self) -> None:
-        """Round templates always come from carshop/data/templates, never from sample copies."""
+        """Templates always come from carshop/data/templates, never from sample copies."""
         (self.path / "templates").mkdir(exist_ok=True)
-        for number in schema.ROUNDS:
-            source = DEFAULT_TEMPLATES / f"round-{number}.md"
+        for name in (*schema.ROUNDS, *EXTRA_TEMPLATES):
+            source = DEFAULT_TEMPLATES / _template_file(name)
             if source.is_file():
-                shutil.copyfile(source, self.template_path(number))
+                shutil.copyfile(source, self.template_path(name))
+
+
+def _template_file(name: int | str) -> str:
+    return f"round-{name}.md" if isinstance(name, int) else f"{name}.md"
 
 
 def _table_spec(table: str) -> schema.Table:
