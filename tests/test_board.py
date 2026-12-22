@@ -1,8 +1,10 @@
 """What the Offers page shows, when a written total outdates an itemized price, and dealers on hold."""
 
+import io
 import unittest
+from contextlib import redirect_stdout
 
-from carshop import analysis, export
+from carshop import analysis, cli, export
 from tests.test_rivals import ALPHA, BETA, GAMMA, TODAY, RivalTestCase
 
 VIN_A, VIN_B = "5XYEXAMPLE0000001", "5XYEXAMPLE0000002"
@@ -18,6 +20,12 @@ class BoardTestCase(RivalTestCase):
 
     def cell(self, condition="without", line=0, row=0):
         return self.rows()[row]["lines"][line]["cells"][condition]
+
+    def output(self, *command):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.main(["--workspace", str(self.ws.path), *command])
+        return out.getvalue()
 
     def prices(self, *args, **kw):
         return [q["otd"] for q in self.cell(*args, **kw)]
@@ -91,6 +99,35 @@ class RowTests(BoardTestCase):
         self.assertFalse(self.cell(row=1)[0]["expired"])
         self.assertEqual(self.cited(BETA), [(29000.0, "without")])
 
+    def test_a_spoken_price_in_another_column_does_not_rank_the_dealer(self):
+        self.ws.update_row("vehicles", "ex", {"target_otd": "30500"})
+        self.offer(ALPHA, 32000, date="2027-03-01")
+        self.offer(BETA, 29500, date="2027-03-01")
+        for kind in ("estimate", "advertised"):
+            with self.subTest(kind):
+                note = self.offer(ALPHA, 29000, "", otd_kind=kind, date="2027-03-05")
+                self.assertEqual([r["dealer_id"] for r in self.rows()], [BETA, ALPHA])
+                line = self.rows()[1]["lines"][0]
+                self.assertEqual((line["price"], line["to_target"]["amount"]), (32000, 1500))
+                self.ws.delete_row("offers", note["id"])
+
+    def test_an_offer_with_no_total_is_not_filed_as_replaced(self):
+        self.offer(ALPHA, 31000)
+        advertised = self.ws.add_row(
+            "offers",
+            {"dealer_id": ALPHA, "vehicle_id": "lx", "advertised_price": "28000", "otd_kind": "advertised"},
+        )
+        board = self.state()["board"]
+        self.assertEqual(board["history"], [])
+        self.assertIn({"dealer_id": ALPHA, "offer_ids": [advertised["id"]]}, board["unpriced"])
+
+    def test_status_and_context_mark_an_expired_price(self):
+        self.offer(ALPHA, 29000, expiry="2020-01-31")
+        self.offer(BETA, 31000)
+        self.assertIn("! Expired 2020-01-31", self.output("status"))
+        self.assertIn("expired 2020-01-31", " ".join(self.context(BETA)["warnings"]))
+        self.assertEqual(self.cited(BETA), [(29000.0, "without")])
+
 
 class NewerTotalTests(BoardTestCase):
     def setUp(self):
@@ -138,6 +175,32 @@ class NewerTotalTests(BoardTestCase):
         self.assertEqual(self.prices(), [29800, 30000])
         self.assertEqual(len(self.state()["board"]["history"]), 2)
 
+    def test_a_lower_total_on_unstated_terms_or_another_car_does_not_revive_the_quote(self):
+        self.total(ALPHA, 30500, date="2027-03-05")
+        unstated = self.total(ALPHA, 29000, "", date="2027-03-06")
+        self.assertTrue(self.outdated())
+        self.assertEqual(self.cited(BETA), [])
+        self.ws.delete_row("offers", unstated["id"])
+        self.total(ALPHA, 29000, date="2027-03-06", vin=VIN_B)
+        self.assertTrue(self.outdated())
+
+    def test_a_quote_with_no_vin_raised_on_one_car_stays_withheld(self):
+        self.total(ALPHA, 30500, date="2027-03-05", vin=VIN_A)
+        for otd, vin in ((29000, VIN_B), (29100, VIN_A), (29200, "")):
+            with self.subTest(vin=vin):
+                self.total(ALPHA, otd, date="2027-03-06", vin=vin)
+                self.assertTrue(self.outdated())
+
+    def test_a_car_with_a_raised_total_keeps_its_next_action(self):
+        self.offer(ALPHA, 30000, vehicle="lx", date="2027-03-01")
+        self.total(ALPHA, 30500, date="2027-03-05")
+        self.assertIn("Sportage EX", self.actions(ALPHA)["ask_itemized"]["text"])
+
+    def test_a_raised_cash_total_is_asked_for_beside_a_standing_financed_quote(self):
+        self.offer(ALPHA, 29900, "dealer_financing", date="2027-03-01")
+        self.total(ALPHA, 30500, date="2027-03-05")
+        self.assertIn("Sportage EX", self.actions(ALPHA)["ask_itemized"]["text"])
+
     def test_an_earlier_total_or_one_on_other_terms_changes_nothing(self):
         self.total(ALPHA, 30500, date="2027-02-01")
         self.total(ALPHA, 30600, "dealer_financing", date="2027-03-05")
@@ -167,6 +230,13 @@ class HoldTests(BoardTestCase):
         self.hold("2027-03-20")
         self.assertEqual(self.state()["waiting"][ALPHA]["owes"], "dealer")
         self.assertIn(offer["id"], self.actions(ALPHA)["set_vehicle"]["text"])
+
+    def test_next_and_status_name_each_held_dealer(self):
+        self.offer(ALPHA, 31000)
+        self.hold("2099-01-31")
+        for command in ("next", "status"):
+            self.assertIn("Alpha: on hold until 2099-01-31; no message suggested", self.output(command))
+        self.assertEqual(self.state()["holds"], [{"dealer_id": ALPHA, "until": "2099-01-31"}])
 
 
 class OlderWorkspaceTests(BoardTestCase):

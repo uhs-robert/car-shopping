@@ -43,7 +43,7 @@ messages [row], tasks [row], incentive_names [str],
 offers [offer row + car_id, car_sold, otd_number, discount, discount_pct, citable ("signed"|"written"|"none"),
         financing ("without"|"with"|""), superseded, outdated_by (offer id|""), expired,
         target_status ("at_or_below_target"|"between"|"above_walk_away"|"no_target")],
-board (what the Offers page shows; see offer_board),
+board (what the Offers page shows; see offer_board), holds [{dealer_id, until}],
 best {overall: offer id|null, overall_citable: offer id|null, by_vehicle: {vehicle id: offer id|null}},
 trade {best: trade row|null, net_cost_best_offer: number|null},
 round {current, due, complete, overdue, awaiting_dealers [dealer id]},
@@ -60,9 +60,9 @@ actions [{dealer_id, round, kind, text}]   kinds: first_contact, follow_up, set_
 - Up to two prices: the lowest without a financing condition (`cash`, `outside_loan`), and the lowest with one (`dealer_financing`) when that is lower still. A financed price is never cited alone to a dealer who quoted only an unfinanced one.
 - A price with no `payment_method` is not cited to anyone until its dealer says whether it depends on financing. As that dealer's own price it is compared only with unfinanced ones, which holds whichever way they answer.
 - A dealer's later itemized quote replaces their earlier one on the same car, unless both name different VINs or different financing conditions. One that does not state its condition or its vehicle replaces either. Two quotes with the same stated date, the same round (or none on both), the same vehicle, the same known financing condition and two different stated APRs are a choice the dealer offered, so both stand; a visit is checked against the cheaper of the choice. A replaced offer is `superseded` and never cited.
-- A later written total with no breakdown (blank `otd_kind`) that is higher than an itemized quote supersedes it too, and is named in its `outdated_by`; the dealer's latest such total decides, so a later lower one brings the quote back. Estimates and advertised prices never do this.
+- A later written total with no breakdown (blank `otd_kind`) that is higher than an itemized quote supersedes it too, and is named in its `outdated_by`. A later lower total brings the quote back only when it states the same financing condition and leaves no doubt about the VIN. Estimates and advertised prices never do this.
 - A quote that is not itemized is superseded by any later priced quote for the same thing.
-- A dealer on hold (`hold_until` is today or later) is left out of `waiting` when the buyer owes them, and gets no message action.
+- A dealer on hold (`hold_until` is today or later) is left out of `waiting` when the buyer owes them, and gets no message action; `holds` lets `next`, `status` and the Actions page say so.
 - A dealer nobody undercuts is asked to confirm the quote (`round-2-confirm.md`) and gets no price. In visit mode and on the cheatsheet, a price to beat above theirs, with add-ons taken off, appears only with the limits. The round 4 follow-up then holds them to their own written price, or to none when that is not citable.
 
 `price_steps` adds `done`, read from the message log. A message's optional `purpose` settles it: `price_request`, `counter`, `confirm` or `other`. Only an outbound `counter` counts as the counter, in any round, and only a round 2 `confirm` sent after their latest quote as the confirmation. Set it when logging, for example `carshop add messages dealer_id=... direction=out round=2 purpose=counter ...`.

@@ -101,6 +101,11 @@ def draft_context(
     elif current in (2, 4) and not cite:
         warnings.append("There is no price to cite to this dealer; do not cite any number.")
     warnings += [f"${o['otd_number']:,.2f}: {analysis.SOLD_WARNING}" for o in cite if o["car_sold"]]
+    warnings += [
+        f"${o['otd_number']:,.2f}: this price expired {o['expiry']}. It is still cited; tell the owner."
+        for o in cite
+        if o["expired"]
+    ]
     if step["unconfirmed"]:
         warnings.append(
             f"Their ${step['unconfirmed']['otd_number']:,.2f} does not say whether it depends on financing "
