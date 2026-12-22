@@ -59,7 +59,7 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
     Keys: dealer, vehicles (with target/walk-away), offers (this dealer's, analyzed, each with its
     lines, itemized, quote_total and is_written_quote), quote_id (the written quote to check against, or ""),
     best_competing {otd, vehicle_id, citable, sold, on_screen} or None (the lowest price on the same car
-    that needs no financing; on_screen is false when it is above their quote), incentives (checklist), messages,
+    that needs no financing; on_screen is false when it is above their quote without add-ons), incentives (checklist), messages,
     trade {best, net_cost_best_offer}, tactics, phone_scripts, visit_lines, visit_replies,
     cheatsheet (see build_cheatsheet).
     """
@@ -96,7 +96,7 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
                 "vehicle_id": rival["vehicle_id"],
                 "citable": rival["citable"],
                 "sold": rival["car_sold"],
-                "on_screen": analysis.can_show_beat(rival["otd_number"], analysis.quote_total(quote)),
+                "on_screen": analysis.can_show_beat(rival["otd_number"], analysis.comparable_total(quote)),
             }
             if rival
             else None
@@ -159,7 +159,7 @@ def build_cheatsheet(
     else:
         call_note = f"Beats {analysis.dollars(beat)} but over my target: my call."
     vin = (quote or {}).get("vin", "")
-    shown_beat = beat if analysis.can_show_beat(beat, total) else None
+    shown_beat = beat if analysis.can_show_beat(beat, analysis.comparable_total(quote)) else None
     beats = (
         "The price is on paper"
         if shown_beat is None

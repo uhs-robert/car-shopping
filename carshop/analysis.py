@@ -224,11 +224,13 @@ def _is_itemized_total(offer: dict) -> bool:
 
 def _replaces(new: dict, old: dict) -> bool:
     """Whether a dealer's later itemized quote takes the place of an earlier one. Quotes for two known
-    VINs both stand, and so do a price with and a price without financing. A quote that does not say
-    which it is replaces either, so an outdated price is never cited."""
+    VINs both stand, and so do a price with and a price without financing. A quote that leaves out its
+    vehicle or its financing may be about either, so it replaces both rather than leave an outdated
+    price to cite."""
     new_car, old_car = car_id(new["vin"]), car_id(old["vin"])
-    return (
-        new["vehicle_id"] == old["vehicle_id"]
+    may_be_same_model = new["vehicle_id"] in ("", old["vehicle_id"]) or (new_car and new_car == old_car)
+    return bool(
+        may_be_same_model
         and (not new_car or not old_car or new_car == old_car)
         and (new["financing"] == old["financing"] or not new["financing"] or not old["financing"])
     )
@@ -260,12 +262,13 @@ def competing_prices(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> d
     }
 
 
-def _comparable_total(offer: dict) -> float:
+def comparable_total(offer: dict | None) -> float | None:
     """A quote with unwanted add-ons is compared as if they were already off, so that a dealer who is
     lowest without them is not told to beat a higher price."""
-    if offer["citable"] != CITABLE_NONE:
-        return offer["otd_number"]
-    return offer["otd_number"] - sum(line["amount"] for line in parse_lines(offer["add_ons"]))
+    total = quote_total(offer)
+    if total is None or offer["citable"] != CITABLE_NONE:
+        return total
+    return total - sum(line["amount"] for line in parse_lines(offer["add_ons"]))
 
 
 def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
@@ -290,8 +293,8 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
 
     # An unconfirmed quote is taken as one without a condition: a price below it is then lower
     # whichever way the dealer answers.
-    own_without = min((_comparable_total(o) for o in own if o["financing"] != "with"), default=None)
-    own_with = min((_comparable_total(o) for o in own if o["financing"] == "with"), default=None)
+    own_without = min((comparable_total(o) for o in own if o["financing"] != "with"), default=None)
+    own_with = min((comparable_total(o) for o in own if o["financing"] == "with"), default=None)
     rival = competing_prices(analyzed, dealer_id, vehicle_id)
     without, financed = rival["without"], rival["with"]
     if without and without["otd_number"] < (own_with if own_without is None else own_without):
@@ -326,10 +329,28 @@ def _known_when_sent(offer: dict, sent_at: int, messages: list[dict]) -> bool:
     return not arrived or arrived[-1] < sent_at
 
 
-def _names_car(message: dict, vehicle: dict) -> bool:
-    label = " ".join(str(vehicle[k]) for k in ("model", "trim") if vehicle.get(k))
-    text = f"{message['subject']} {message['summary']}"
-    return re.search(rf"(?<!\w){re.escape(label)}(?!\w)", text, re.IGNORECASE) is not None
+def _cars_named(message: dict, vehicles: dict[str, dict]) -> set[str]:
+    """The vehicles a message names by model and trim. A year in front must be the vehicle's own, and
+    is needed when two vehicles differ only by year."""
+    by_label: dict[str, list[dict]] = {}
+    for vehicle in vehicles.values():
+        label = " ".join(str(vehicle[k]) for k in ("model", "trim") if vehicle.get(k)).lower()
+        by_label.setdefault(label, []).append(vehicle)
+    text = f"{message['subject']} {message['summary']}".lower()
+    named = set()
+    # Longest first, and taken out once found, so that "Sportage EX-L" does not also name an EX.
+    for label in sorted(filter(None, by_label), key=len, reverse=True):
+        sharing = by_label[label]
+        makes = "|".join(re.escape(str(v.get("make", "")).lower()) for v in sharing)
+        pattern = rf"(?:\b(\d{{4}})\s+(?:(?:{makes})\s+)?)?(?<!\w){re.escape(label)}(?!-?\w)"
+        for year in re.findall(pattern, text):
+            named |= {
+                v["id"]
+                for v in sharing
+                if (year and year == str(v.get("year", ""))) or (not year and len(sharing) == 1)
+            }
+        text = re.sub(pattern, " ", text)
+    return named
 
 
 def _only_confirms(message: dict) -> bool:
@@ -344,8 +365,8 @@ def price_steps(
 ) -> list[dict]:
     """`price_step` for each car the dealer has an itemized quote on, plus `done`: whether a round 2
     message already said it. The log has no field for what a message was, so a counter is a round 2
-    message sent when there was a lower price to cite, unless it says it only confirms. With several
-    cars it must name the car."""
+    message sent when there was a lower price to cite, unless it says it only confirms or
+    names another car. With several cars quoted it must name this one."""
     quotes = [o for o in current_offers(analyzed) if o["dealer_id"] == dealer_id and _is_itemized_total(o)]
     quoted_cars = list(dict.fromkeys(o["vehicle_id"] for o in quotes if o["vehicle_id"]))
     round_two = [
@@ -359,8 +380,8 @@ def price_steps(
         about_car = [
             i
             for i in round_two
-            if len(quoted_cars) == 1
-            or _names_car(messages[i], vehicles.get(vehicle_id, {"model": vehicle_id}))
+            if vehicle_id in (named := _cars_named(messages[i], vehicles))
+            or (len(quoted_cars) == 1 and not named)
         ]
         if step["kind"] == "counter":
             step["done"] = any(
@@ -853,8 +874,24 @@ def _is_worse(row: dict, quoted: dict | None) -> bool:
     return _signed(row["category"], row["amount"]) > before + 0.005
 
 
+def _add_ons_in_price(
+    offer: dict | None, rows: list[dict], pairs: list[dict | None], quote: list[dict] | None
+) -> float:
+    """What the add-ons in the latest price come to: those on the paper, plus the quoted ones not
+    checked yet. With no list to check, the add-ons saved with the offer stand in for the paper's."""
+
+    def add_ons(lines: list[dict]) -> float:
+        return sum(x["amount"] for x in lines if x["category"] == "add_on" and x["amount"] is not None)
+
+    if quote is None:
+        return max(add_ons(rows), add_ons(quote_lines(offer)) if offer else 0)
+    checked = [q for row, q in zip(rows, pairs, strict=True) if q and row["amount"] is not None]
+    return add_ons(rows) + add_ons(quote) - add_ons(checked)
+
+
 def can_show_beat(beat: float | None, their_price: float | None) -> bool:
-    """Whether the price to beat may be on a page or sheet the salesperson can see."""
+    """Whether the price to beat may be on a page or sheet the salesperson can see. `their_price` is
+    without the add-ons the buyer will have taken off."""
     return beat is not None and (their_price is None or beat <= their_price + 0.005)
 
 
@@ -945,9 +982,12 @@ def visit_verdict(
         unchecked = len(quote) - len(confirmed)
 
     latest_price = spoken if spoken is not None else total
+    comparable_price = latest_price
+    if latest_price is not None and exclude_add_ons:
+        comparable_price -= _add_ons_in_price(offer if new_total is None else None, rows, pairs, quote)
     # A higher price would tell the salesperson that theirs is the lowest, so the page leaves it to
     # the limits window.
-    beat_on_screen = beat if can_show_beat(beat, latest_price) else None
+    beat_on_screen = beat if can_show_beat(beat, comparable_price) else None
     push_line = (
         words["push_no_rival"]
         if beat_on_screen is None

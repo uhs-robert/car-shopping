@@ -24,8 +24,7 @@ def fill_template(template: str, values: dict[str, str]) -> str:
 
 def _price(offer: dict) -> str:
     """The number with its condition, for templates that print it alone."""
-    condition = " (with financing through the dealer)" if offer["financing"] == "with" else ""
-    return f"${offer['otd_number']:,.2f}{condition}"
+    return f"${offer['otd_number']:,.2f} ({offer['financing']} financing through the dealer)"
 
 
 def _cited_offers(cite: list[dict], vehicle: str) -> str:
@@ -49,24 +48,6 @@ def _focus_step(steps: list[dict]) -> dict | None:
     waiting = [s for s in steps if not s["done"]]
     counters = [s for s in waiting if s["kind"] == "counter"]
     return next(iter(counters or waiting or steps), None)
-
-
-def _best_written_on_car(offers: list[dict], dealer_id: str, vehicle_id: str) -> list[dict]:
-    """The lowest written price on the car the buyer visited for, which may be that dealer's own."""
-    held = analysis.competing_prices(offers, dealer_id, vehicle_id)
-    for condition in ("without", "with"):
-        own = [
-            o
-            for o in analysis.current_offers(offers)
-            if o["dealer_id"] == dealer_id
-            and vehicle_id
-            and o["vehicle_id"] == vehicle_id
-            and o["financing"] == condition
-        ]
-        best = analysis.pick_best([*own, *filter(None, [held[condition]])], citable_only=True)
-        if best:
-            return [best]
-    return []
 
 
 def draft_context(
@@ -104,8 +85,10 @@ def draft_context(
         focus = (analysis.default_quote(offers) or {}).get("vehicle_id", "")
     focus = focus or next((o["vehicle_id"] for o in offers if o["vehicle_id"]), "")
     step = analysis.price_step(state["offers"], dealer_id, focus)
-    # The visit round cites the best written number on the car, which may be this dealer's own.
-    cite = _best_written_on_car(state["offers"], dealer_id, focus) if current == 4 else step["cite"]
+    cite = step["cite"]
+    if current == 4 and step["kind"] == "confirm_quote":
+        # Nobody is lower, so the only written number to hold a visited dealer to is their own.
+        cite = [step["own"]]
     vehicle = vehicles.get(focus) or analysis.visit_vehicle(state, dealer, None)
     vehicle_name = analysis.vehicle_name(vehicle)
 
@@ -116,7 +99,7 @@ def draft_context(
     if confirming:
         warnings.append("Cite no other price to this dealer, and do not say where their price stands.")
     elif current in (2, 4) and not cite:
-        warnings.append("No citable competing offer exists; do not cite any number.")
+        warnings.append("There is no price to cite to this dealer; do not cite any number.")
     warnings += [f"${o['otd_number']:,.2f}: {analysis.SOLD_WARNING}" for o in cite if o["car_sold"]]
     if step["unconfirmed"]:
         warnings.append(
