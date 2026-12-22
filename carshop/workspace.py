@@ -358,7 +358,7 @@ class Workspace:
             # Only what both VINs hold collides. A rename that stopped between two files leaves each
             # table under one VIN, so running it again is never refused.
             clashes = sorted(new_names & {r["name"] for r in old_specs})
-            if any(map(_has_notes, old_cars)) and any(map(_has_notes, new_cars)):
+            if any(map(_has_saved_data, old_cars)) and any(map(_has_saved_data, new_cars)):
                 clashes.insert(0, "car notes")
             if clashes:
                 raise ValidationError(
@@ -368,7 +368,7 @@ class Workspace:
                     ]
                 )
             if old_cars and new_cars:
-                blank = old_cars if not any(map(_has_notes, old_cars)) else new_cars
+                blank = old_cars if not any(map(_has_saved_data, old_cars)) else new_cars
                 cars = [r for r in cars if r not in blank]
         for matches, column in zip(matches_by_table, ("id", "vin", "vin"), strict=True):
             for row in matches:
@@ -428,7 +428,7 @@ def _row_key(table: str, row_id: str) -> str:
     return schema.car_id(row_id) if table == "cars" else row_id
 
 
-def _has_notes(car_row: dict) -> bool:
+def _has_saved_data(car_row: dict) -> bool:
     return any(value for column, value in car_row.items() if column != "id")
 
 

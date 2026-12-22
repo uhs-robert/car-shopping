@@ -179,10 +179,11 @@ function offers_on(ids) {
 }
 
 const items_html = (rows) => (rows.length ? `<ul class="plain">${rows.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : '<p class="muted">Nothing written yet.</p>');
-const notes_html = (x) => `<strong>Pros</strong>${items_html(x.pros)}<strong>Cons</strong>${items_html(x.cons)}
-  <strong>Test drive</strong><p class="drive_notes ${x.drive_notes ? "" : "muted"}">${esc(x.drive_notes || "Nothing written yet.")}</p>`;
+const free_text_html = (text) => `<p class="free_text ${text ? "" : "muted"}">${esc(text || "Nothing written yet.")}</p>`;
+const opinion_html = (x) => `<strong>Pros</strong>${items_html(x.pros)}<strong>Cons</strong>${items_html(x.cons)}
+  <strong>Test drive</strong>${free_text_html(x.drive_notes)}`;
 
-function vehicle_notes(id) {
+function vehicle_opinion(id) {
   const v = by_id(state.vehicles, id);
   const list = (text) => String(text || "").split(";").map((s) => s.trim()).filter(Boolean);
   return { pros: list(v.pros), cons: list(v.cons), drive_notes: v.drive_notes || "" };
@@ -218,8 +219,9 @@ function car_view(car) {
       ${spec_table(car, true)}
       <div class="card"><h2>Offers on this car</h2>${dealers.size > 1 ? `<p class="small muted">${dealers.size} dealers have quoted this same car.</p>` : ""}${offers_on(car.offer_ids)}</div>
     </div><div>
-      <div class="card"><h2>What you think</h2>${notes_html(car)}<button data-car_notes="${esc(car.id)}">Edit notes</button></div>
-      ${model ? `<div class="card"><h2>About every ${esc(vehicle_label(model.id))}</h2>${notes_html(vehicle_notes(model.id))}<a href="${model_href(model.id)}">Open the model page</a></div>` : ""}
+      <div class="card"><h2>Notes</h2>${free_text_html(car.notes)}<button data-car_notes="${esc(car.id)}">Edit notes</button></div>
+      <div class="card"><h2>What you think</h2>${opinion_html(car)}<button data-car_opinion="${esc(car.id)}">Edit pros, cons and test drive</button></div>
+      ${model ? `<div class="card"><h2>About every ${esc(vehicle_label(model.id))}</h2>${opinion_html(vehicle_opinion(model.id))}<a href="${model_href(model.id)}">Open the model page</a></div>` : ""}
     </div></div>`;
 }
 
@@ -247,7 +249,7 @@ function model_view(model) {
     ${sold_notice(best)}
     <h2>Cars</h2>${cars.length ? car_table(cars) : '<p class="muted">No cars with a VIN yet.</p>'}
     ${model.loose_offer_ids.length ? `<h2>Offers without a VIN</h2>${offers_on(model.loose_offer_ids)}` : ""}
-    <div class="two_col">${spec_table(model, false)}<div class="card"><h2>What you think</h2>${notes_html(vehicle_notes(model.id))}<button data-edit="vehicles:${esc(model.id)}">Edit model and notes</button></div></div>`;
+    <div class="two_col">${spec_table(model, false)}<div class="card"><h2>What you think</h2>${opinion_html(vehicle_opinion(model.id))}<button data-edit="vehicles:${esc(model.id)}">Edit model and notes</button></div></div>`;
 }
 
 /* ---------- comparison ---------- */
@@ -270,7 +272,8 @@ function compare_rows(subjects) {
     return o ? cell(otd_price(o), o.otd_number) : blank(muted("None yet"));
   };
   const list = (rows) => (rows.length ? cell(items_html(rows), rows.join("\n").toLowerCase()) : blank(muted("Nothing written")));
-  const notes = (s) => (s.is_car ? s : vehicle_notes(s.id));
+  const opinion = (s) => (s.is_car ? s : vehicle_opinion(s.id));
+  const free_text = (text) => (text ? cell(`<div class="free_text">${esc(text)}</div>`, text) : blank(muted("Nothing written")));
   const spec_row = (spec) => ({ always: spec.key === ALWAYS_COMPARED, ...each(spec.label, (s) => {
     const fact = s.specs[spec.key];
     if (fact.varies) return blank(muted("Varies between cars") + note_html(fact));
@@ -305,8 +308,9 @@ function compare_rows(subjects) {
     ]],
     ...Object.entries(SPEC_GROUPS).map(specs),
     ["What you think", [
-      each("Pros", (s) => list(notes(s).pros)), each("Cons", (s) => list(notes(s).cons)),
-      each("Test drive", (s) => (notes(s).drive_notes ? cell(esc(notes(s).drive_notes), notes(s).drive_notes) : blank(muted("Nothing written")))),
+      each("Pros", (s) => list(opinion(s).pros)), each("Cons", (s) => list(opinion(s).cons)),
+      each("Test drive", (s) => free_text(opinion(s).drive_notes)),
+      each("Notes", (s) => (s.is_car ? free_text(s.notes) : blank(muted("Kept per car")))),
     ]],
   ];
 }
@@ -391,9 +395,9 @@ function car_form(car) {
   });
 }
 
-function notes_form(car) {
-  const fields = columns("cars", ["pros", "cons", "drive_notes"]).map((c) => field_input(c, car.saved[c.name])).join("");
-  open_form("Edit notes", fields, (body) => save_car(car.id, body));
+function car_fields_form(title, car, names) {
+  const fields = columns("cars", names).map((c) => field_input(c, car.saved[c.name])).join("");
+  open_form(title, fields, (body) => save_car(car.id, body));
 }
 
 function fix_form(button) {
@@ -455,7 +459,8 @@ document.addEventListener("click", (event) => {
   else if (d.fix) fix_form(button);
   else if (d.add_car !== undefined) car_form(null);
   else if (d.edit_car) car_form(car_of(d.edit_car));
-  else if (d.car_notes) notes_form(car_of(d.car_notes));
+  else if (d.car_notes) car_fields_form("Edit notes", car_of(d.car_notes), ["notes"]);
+  else if (d.car_opinion) car_fields_form("Edit pros, cons and test drive", car_of(d.car_opinion), ["pros", "cons", "drive_notes"]);
   else if (d.filter) { car_filter = d.filter; render(); }
   else if (d.toggle) { toggle_pick(d.toggle); render(); }
   else if (d.drop) location.hash = compare_address([...picked].filter((t) => t !== d.drop));

@@ -1,5 +1,5 @@
-id,vehicle_id,dealer_id,listing_url,availability,checked_on,interest,pros,cons,drive_notes
-5XYEXAMPLE0000001,,riverbend-kia,https://riverbend.example/inventory/0000001,for_sale,2026-12-18,favorite,The color we want; Has the 360 camera,Small scratch on the rear bumper,"Twenty minutes on the highway, no rattles."
-5NMEXAMPLE0000002,,lakeside-hyundai,https://lakeside.example/inventory/0000002,in_transit,2026-12-16,,,,
-5XYEXAMPLE0000003,,,,,,,,,
-5XYEXAMPLE0000004,sportage,northgate-hyundai,,sold,2026-12-15,ruled_out,,Gone before we could see it,
+id,vehicle_id,dealer_id,listing_url,availability,checked_on,interest,pros,cons,drive_notes,notes
+5XYEXAMPLE0000001,,riverbend-kia,https://riverbend.example/inventory/0000001,for_sale,2026-12-18,favorite,The color we want; Has the 360 camera,Small scratch on the rear bumper,"Twenty minutes on the highway, no rattles.",Ask for Pat Lee. The dealer says the roof rack can be left off.
+5NMEXAMPLE0000002,,lakeside-hyundai,https://lakeside.example/inventory/0000002,in_transit,2026-12-16,,,,,
+5XYEXAMPLE0000003,,,,,,,,,,
+5XYEXAMPLE0000004,sportage,northgate-hyundai,,sold,2026-12-15,ruled_out,,Gone before we could see it,,

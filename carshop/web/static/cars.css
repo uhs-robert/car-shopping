@@ -24,7 +24,7 @@
 .toolbar h1 { margin: 0; }
 .car_sub { margin-top: 0; }
 .check input { width: 18px; height: 18px; vertical-align: middle; }
-.drive_notes { margin-top: .2rem; white-space: pre-line; }
+.free_text { margin-top: .2rem; white-space: pre-line; }
 .sold_notice { font-size: .9rem; margin: .4rem 0 0; }
 .spec_table { overflow-wrap: anywhere; }
 .spec_table .fix { white-space: nowrap; }
