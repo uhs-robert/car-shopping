@@ -261,6 +261,10 @@ def _is_written_total(offer: dict) -> bool:
     return offer["otd_number"] is not None and not offer["otd_kind"]
 
 
+def _is_spoken_or_advertised(offer: dict) -> bool:
+    return offer["otd_kind"] in ("estimate", "advertised")
+
+
 def _surely_same_terms(total: dict, quote: dict, raises: list[dict]) -> bool:
     """Whether a lower total is certainly about the car and financing condition of a quote that
     `raises` outdated, so that the quote may be cited again."""
@@ -298,7 +302,8 @@ def _replacements(analyzed: list[dict]) -> tuple[set[str], dict[str, str]]:
     An itemized quote gives way to a later itemized one, and to a later higher written total. A lower
     total is not yet a quote to cite, so the itemized price stays citable, and becomes citable again
     after a higher one only when the lower total is surely about the same thing.
-    Any other quote gives way to any later priced one."""
+    Any other quote gives way to any later priced one, except that a spoken or advertised price never
+    replaces a written total."""
     replaced: set[str] = set()
     outdated: dict[str, str] = {}
     for dealer_id in {o["dealer_id"] for o in analyzed}:
@@ -314,7 +319,11 @@ def _replacements(analyzed: list[dict]) -> tuple[set[str], dict[str, str]]:
                 continue
             later = [n for n in everything[index + 1 :] if _replaces(n, old)]
             if not _is_itemized_total(old):
-                if any(n["otd_number"] is not None for n in later):
+                written = _is_written_total(old)
+                if any(
+                    n["otd_number"] is not None and not (written and _is_spoken_or_advertised(n))
+                    for n in later
+                ):
                     replaced.add(old["id"])
                 continue
             raised = _outdating_total(old, [n for n in later if _is_written_total(n)])
@@ -900,7 +909,8 @@ def _board_cell(quotes: list[dict], preferences: dict) -> list[dict]:
 
 def _board_line(quotes: list[dict], vehicle: dict | None, preferences: dict) -> dict:
     """One car at one dealer: its cells, and how solid, how long and how far from target each of the
-    prices the row goes by is. `price` is the lowest of those, None when every quote is outdated."""
+    prices the row goes by is. `price` is the lowest of those, None when every quote is outdated;
+    `firm` says that it is an itemized or written total."""
     cells = {
         condition: _board_cell([o for o in quotes if o["financing"] == condition], preferences)
         for condition in _CONDITIONS
@@ -914,6 +924,7 @@ def _board_line(quotes: list[dict], vehicle: dict | None, preferences: dict) -> 
     return {
         "cells": {"with": cells["with"], "without": cells["without"], "unconfirmed": cells[""]},
         "price": price,
+        "firm": bool(firm),
         "solid": [
             {
                 "condition": condition or "unconfirmed",
@@ -983,7 +994,8 @@ def offer_board(
                 else [[o for o in quotes if o["car_id"] == car] for car in [*cars, ""]]
             )
             lines = [_board_line(g, vehicles.get(vehicle_id), preferences) for g in groups if g]
-            lines.sort(key=lambda line: _lowest_first(line["price"]))
+            # A car with only a spoken or advertised price never leads over one with a written price.
+            lines.sort(key=lambda line: (not line["firm"], _lowest_first(line["price"])))
             rows.append(
                 {
                     "dealer_id": dealer["id"],

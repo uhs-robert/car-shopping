@@ -74,7 +74,7 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 
 The Offers page answers whose quotes you hold: one table per vehicle, lowest price first, one row per dealer, with the price that needs their financing beside the one that does not. A price nobody has said either way about is under "Not confirmed". Each row also says how solid the price is, when it expires, who owes the next reply and how far it is from your target. Replaced quotes are under "Show history", and dealers with no price are listed once below the tables.
 
-A newer written total with no breakdown (`otd_kind` left blank) goes on top, marked "not itemized", with the itemized price under it. That itemized price is still cited when the new total is lower, and is not when it is higher. After a higher total it comes back only on a lower one for the same car and financing condition. A spoken or advertised price only shows under it, and ranks a dealer only when they have no written price for that car.
+A newer written total with no breakdown (`otd_kind` left blank) goes on top, marked "not itemized", with the itemized price under it. That itemized price is still cited when the new total is lower, and is not when it is higher. After a higher total it comes back only on a lower one for the same car and financing condition. A spoken or advertised price only shows as a note: it never replaces a written total, and it ranks a dealer only when they have no written price for that vehicle.
 
 ## Cars
 
