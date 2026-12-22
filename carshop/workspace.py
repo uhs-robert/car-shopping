@@ -222,6 +222,9 @@ class Workspace:
                 rows[index] = schema.validate_row(table, merged, dealers, vehicles)
                 if table == "specs":
                     _require_one_fact(rows[:index] + rows[index + 1 :], rows[index])
+                    # A note describes the value it was written for.
+                    if rows[index]["value"] != current["value"] and "note" not in changes:
+                        rows[index]["note"] = ""
                 self.write_table(table, rows)
                 return rows[index]
         raise ValidationError([f"{table} has no id {row_id!r}"])
@@ -271,6 +274,7 @@ class Workspace:
         vehicle_id: str = "",
         source_url: str = "",
         checked_on: str = "",
+        note: str = "",
         today: date | None = None,
     ) -> tuple[list[dict], list[str]]:
         """Record facts about one car or model from one source. Returns (rows written, skip notes).
@@ -314,6 +318,7 @@ class Workspace:
                 "source": source,
                 "source_url": source_url,
                 "checked_on": checked_on,
+                "note": note,
             }
             try:
                 row = schema.validate_row("specs", fact, dealers, vehicles)

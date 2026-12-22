@@ -5,7 +5,7 @@
 const AVAILABILITY = {
   for_sale: ["good", "For sale"], in_transit: ["warn", "In transit"], not_listed: ["warn", "No longer listed"], sold: ["bad", "Sold"],
 };
-const SOURCES = { sticker: "Window sticker", listing: "Dealer listing", brochure: "Maker's spec sheet", dealer: "The dealer", owner: "You" };
+const SOURCES = { sticker: "Window sticker", listing: "Dealer listing", brochure: "Maker's spec sheet", magazine: "Magazine test", dealer: "The dealer", owner: "You" };
 const MAX_PICKS = 4;
 // In the order drawn. The first is the main table; the others fold and start open.
 const SPEC_GROUPS = {
@@ -147,6 +147,8 @@ function source_html(fact) {
   return `${link}${fact.from_model ? ", all of this trim" : ""}${fact.checked_on ? `, ${esc(fact.checked_on)}` : ""}`;
 }
 
+const note_html = (fact) => (fact.note ? `<div class="fact_note">${esc(fact.note)}</div>` : "");
+
 // `subject` is a car or a model; "car" decides which of the two a correction is saved on.
 function spec_table(subject, is_car) {
   const table = (group) => `<table class="spec_table"><tbody>${state.spec_list.filter((s) => s.group === group).map((spec) => {
@@ -160,7 +162,7 @@ function spec_table(subject, is_car) {
       shown = unknown() + (hint ? '<div class="small muted">varies between cars, check the sticker</div>' : "");
     } else shown = esc(spec_value(spec, fact));
     const fix = !is_car && spec.car_only ? "" : `<button data-fix="${esc(spec.key)}" data-on="${is_car ? "car" : "model"}" data-id="${esc(subject.id)}" aria-label="Correct ${esc(spec.label)}">Fix</button>`;
-    return `<tr><td>${esc(spec.label)}</td><td>${shown}<div class="source">${source_html(fact)}</div></td><td class="fix">${fix}</td></tr>`;
+    return `<tr><td>${esc(spec.label)}</td><td>${shown}${note_html(fact)}<div class="source">${source_html(fact)}</div></td><td class="fix">${fix}</td></tr>`;
   }).join("")}</tbody></table>`;
   const [[main_group, main_title], ...more] = Object.entries(SPEC_GROUPS);
   return `<div><div class="card"><h2>${main_title}</h2>${table(main_group)}</div>${more.map(([group, title]) => fold(group_fold(group), title, table(group), "card group_card", "")).join("")}</div>`;
@@ -274,7 +276,7 @@ function compare_rows(subjects) {
     if (fact.varies) return blank(muted("Varies between cars"));
     if (fact.value === null) return blank();
     const shown = spec_value(spec, fact);
-    return cell(`${esc(shown)}<div class="source">${source_html(fact)}</div>`, shown.toLowerCase());
+    return cell(`${esc(shown)}${note_html(fact)}<div class="source">${source_html(fact)}</div>`, shown.toLowerCase());
   }) });
   const specs = ([group, title]) => [title, state.spec_list.filter((s) => s.group === group).map(spec_row)];
   return [

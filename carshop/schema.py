@@ -26,7 +26,7 @@ ROUNDS = (1, 2, 3, 4)
 AVAILABILITY = ("for_sale", "in_transit", "not_listed", "sold")
 INTEREST = ("favorite", "ruled_out")
 # Weakest first: a fact is only replaced by one from the same source or a later one.
-SPEC_SOURCES = ("brochure", "listing", "dealer", "sticker", "owner")
+SPEC_SOURCES = ("brochure", "magazine", "listing", "dealer", "sticker", "owner")
 # The value of a model-wide fact that differs from car to car, so no car may inherit it.
 VARIES = "varies"
 MAX_SPEC_TEXT = 200
@@ -212,6 +212,7 @@ TABLES: dict[str, Table] = {
                 _f("source", CHOICE, SPEC_SOURCES, required=True),
                 _f("source_url"),
                 _f("checked_on", DATE),
+                _f("note"),
             ),
         ),
     )
@@ -392,6 +393,9 @@ def _check_spec_fields(clean: dict[str, str], errors: list[str]) -> None:
     if bool(clean["vehicle_id"]) == bool(clean["vin"]):
         errors.append("a spec is about one model (vehicle_id) or one car (vin): set exactly one")
     name, value = clean["name"], clean["value"]
+    clean["note"] = " ".join(clean["note"].split())
+    if len(clean["note"]) > MAX_SPEC_TEXT:
+        errors.append(f"note must be at most {MAX_SPEC_TEXT} characters")
     if name and name not in SPECS:
         errors.append(f"unknown spec {name!r}; specs: {', '.join(SPECS)}")
         return

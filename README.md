@@ -32,7 +32,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 
 - `config.toml`: buyer, preferences, rounds and due dates, vehicles with target and walk-away OTD. Comments are not preserved on save.
 - `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI.
-- `cars.csv`: one row per VIN with its lot, listing link, availability, favorite or ruled out, and your notes. `specs.csv`: one fact per row about a car or a model, with its source. Both appear on the first save; a workspace without them works as it is.
+- `cars.csv`: one row per VIN with its lot, listing link, availability, favorite or ruled out, and your notes. `specs.csv`: one fact per row about a car or a model, with its source and an optional note. Both appear on the first save; a workspace without them works as it is.
 - `templates/round-1.md` to `round-4.md`: message templates; a workspace copy wins over `carshop/data/templates/`.
 
 ## CLI reference
@@ -47,7 +47,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 | `round advance` | move to the next round |
 | `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`, `cars`, `specs`) with `key=value` fields; `set specs` is refused, use `specs set` |
 | `cars list`, `cars show <vin>`, `cars rename <old> <new>` | every car with a VIN; one car's facts and sources; correct a mistyped VIN on the car, its specs and its offers |
-| `specs names`, `specs set (--vin V \| --vehicle ID) --source S [--url U] name=value...` | the specs that can be recorded; record facts, never over a stronger source |
+| `specs names`, `specs set (--vin V \| --vehicle ID) --source S [--url U] [--note T] name=value...` | the specs that can be recorded; record facts, never over a stronger source |
 | `dash [--port N]` | start the dashboard |
 | `export csv [--out PATH]` | every table to CSV in a folder or `.zip` |
 | `brief <dealer id> [--json]` | the desk cheatsheet as text |
@@ -75,11 +75,13 @@ The dashboard's Cars section lists every VIN found on an offer, plus any car you
 - A fact nobody recorded reads Unknown, never "no" or zero. A car inherits its model's facts unless the model says they vary from car to car.
 - The specs compared are the list in `carshop/data/specs.json`; add an entry there to compare one more. Its `group` picks the block it is drawn in: `deciding`, `performance`, `size`, `safety` or `comfort`. The groups after the first can be folded away.
 - The comparison always shows 0-60 mph, even when nobody has recorded it.
+- Sources from weakest to strongest are `brochure` (the maker's spec sheet), `magazine` (a magazine's test), `listing`, `dealer`, `sticker` and `owner`, so a maker's figure never replaces a test.
+- A note (`specs set --note`) shows under its value, for example the engine a test used. It belongs to that recording: saving the value again, or with Fix, drops it unless a new one is given.
 - A value you save with Fix is yours, and filling from a listing or sticker never overwrites it. Emptying it removes the value (a car then takes its model's again), and it can be filled in again.
 - Favorite and Rule out only organize the list. They never change which offer is best.
 - A sold car's written price stays the price to beat. The offers, overview, car page, `status`, `context` and the cheatsheet say so, and visit mode says it in the window that "Show" opens.
 
-Restart a running dashboard after upgrading: an older one drops the model notes when it saves a vehicle.
+Restart a running dashboard after upgrading: an older one drops the model notes when it saves a vehicle, and the spec notes when it saves a spec.
 
 ## Phone access
 

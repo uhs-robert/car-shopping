@@ -219,6 +219,7 @@ def cmd_specs(args) -> int:
         vehicle_id=args.vehicle or "",
         source_url=args.url or "",
         checked_on=args.date or "",
+        note=args.note or "",
     )
     for row in written:
         print(f"Set {row['name']}={row['value']} ({row['source']})")
@@ -377,6 +378,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--source", required=True, choices=schema.SPEC_SOURCES)
     c.add_argument("--url", help="page the facts were read from")
     c.add_argument("--date", help="when they were read (default: today)")
+    c.add_argument("--note", help="shown under each value set here, e.g. the engine a test used")
     c.add_argument("fields", nargs="+", metavar="name=value")
     p.set_defaults(func=cmd_specs)
 
