@@ -331,7 +331,14 @@ def new_draft(
     # round 2 counter to dealers that already got one.
     for existing in list_drafts(ws, current, dealer_id):
         if existing.get("kind") == "email" and existing.get("status") != "sent":
-            raise ValidationError([f"{dealer_id} already has a round {current} draft: {existing['path']}"])
+            problem = f"{dealer_id} already has a round {current} draft: {existing['path']}"
+            quoted_cars = {o["vehicle_id"] for o in context["offers"] if o["otd_kind"] == "itemized"}
+            if current == 2 and len(quoted_cars - {""}) > 1:
+                problem += (
+                    ". Only one can wait at a time, also when it is about another car: send that one, run "
+                    f"`carshop drafts set {existing['path']} status=sent`, then write the next"
+                )
+            raise ValidationError([problem])
     if current == 2 and context["step"] == "ask_itemized":
         raise ValidationError(
             [

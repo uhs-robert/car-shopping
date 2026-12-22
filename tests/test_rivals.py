@@ -112,6 +112,30 @@ class CitedPriceTests(RivalTestCase):
         self.assertEqual(set(self.actions(ALPHA)), {"ask_itemized"})
 
 
+class VisitRoundTests(RivalTestCase):
+    current_round = 4
+
+    def test_the_follow_up_never_shows_a_higher_price_to_the_lowest_dealer(self):
+        self.offer(BETA, 31000)
+        for fields, cited in (
+            ({"otd": 30000, "method": "dealer_financing"}, [30000.0]),
+            ({"otd": 30000, "method": ""}, []),
+            ({"otd": 31200, "add_ons": "Tint:800"}, []),
+        ):
+            with self.subTest(fields):
+                offer = self.offer(ALPHA, **fields)
+                context = self.context(ALPHA)
+                self.assertNotIn("31,000", context["draft"])
+                self.assertEqual([c["otd"] for c in context["cite"]], cited)
+                self.assertEqual(bool(context["warnings"]), not cited)
+                self.ws.delete_row("offers", offer["id"])
+
+    def test_the_follow_up_cites_a_lower_price_with_its_condition(self):
+        self.offer(BETA, 31000)
+        self.offer(ALPHA, 32000)
+        self.assertIn("$31,000.00 (without financing through the dealer)", self.context(ALPHA)["draft"])
+
+
 class FinancingTests(RivalTestCase):
     def test_both_prices_are_cited_with_their_condition(self):
         self.offer(ALPHA, 30000)
@@ -209,6 +233,21 @@ class SupersededTests(RivalTestCase):
         self.offer(BETA, 31000)
         self.assertEqual(self.cited(BETA), [])
 
+    def test_a_new_quote_without_a_vehicle_withholds_the_old_one(self):
+        self.offer(BETA, 33000)
+        for old_vin, new_vin, cited in (
+            ("5XYEXAMPLE0000001", "5XYEXAMPLE0000001", []),
+            ("", "", []),
+            ("5XYEXAMPLE0000001", "5XYEXAMPLE0000002", [(31000.0, "without")]),
+        ):
+            with self.subTest(old_vin=old_vin, new_vin=new_vin):
+                old = self.offer(ALPHA, 31000, date="2027-03-05", vin=old_vin)
+                new = self.offer(ALPHA, 32500, date="2027-03-09", vin=new_vin, vehicle="")
+                self.assertEqual(self.cited(BETA), cited)
+                self.assertIn("set_vehicle", self.actions(ALPHA))
+                for offer in (old, new):
+                    self.ws.delete_row("offers", offer["id"])
+
     def test_a_spoken_price_replaces_nothing(self):
         self.offer(ALPHA, 29000, date="2027-03-01")
         self.offer(ALPHA, 30500, date="2027-03-05", otd_kind="estimate")
@@ -248,6 +287,22 @@ class LowestDealerTests(RivalTestCase):
         self.assertEqual(result["push_line"], words["push_no_rival"])
         result = analysis.visit_decision(self.ws, ALPHA, {**request, "spoken": 31500}, words)
         self.assertEqual((result["code"], result["beat_on_screen"]), ("spoken_no_beat", 31000.0))
+
+    def test_the_visit_hides_a_price_above_theirs_once_add_ons_come_off(self):
+        self.ws.update_row("offers", "o1", {"otd": "31200", "sale_price": "30400", "add_ons": "Tint:800"})
+        words = export.load_tactics_data()["visit_lines"]
+        tint = {"category": "add_on", "label": "Tint", "amount": 800}
+        price = {"category": "price", "label": "Sale price", "amount": 30400}
+        for beat, shown in (("31000", False), ("30100", True)):
+            self.ws.update_row("offers", "o2", {"otd": beat})
+            brief = export.visit_brief(self.ws, ALPHA, TODAY)
+            self.assertEqual(brief["best_competing"]["on_screen"], shown)
+            self.assertEqual(brief["cheatsheet"]["beat"] != "See my limits", shown)
+            for paperwork in ([], [price], [price, tint], [price, {**tint, "amount": 0}]):
+                with self.subTest(beat=beat, paperwork=paperwork):
+                    request = {"offer_id": "o1", "paperwork": paperwork}
+                    result = analysis.visit_decision(self.ws, ALPHA, request, words)
+                    self.assertEqual(result["beat_on_screen"] is not None, shown)
 
     def test_someone_going_lower_makes_the_confirmed_dealer_due_a_counter(self):
         self.message(ALPHA, "in", "2027-03-02", "1")
@@ -310,6 +365,36 @@ class TwoCarTests(RivalTestCase):
         (left,) = self.counters()
         self.assertIn("Sportage LX", left)
         self.assertIn("Sportage LX", self.context(ALPHA)["draft"])
+
+    def test_a_counter_naming_a_longer_trim_or_another_year_leaves_this_car_listed(self):
+        for vehicle_id, year, trim in (("exl", "2027", "EX-L"), ("old", "2026", "EX")):
+            self.ws.add_row(
+                "vehicles",
+                {"id": vehicle_id, "year": year, "make": "Kia", "model": "Sportage", "trim": trim},
+            )
+        self.ws.delete_row("offers", "o2")
+        for vehicle_id in ("exl", "old"):
+            self.offer(ALPHA, 30000, vehicle=vehicle_id)
+            self.offer(BETA, 29000, vehicle=vehicle_id)
+        for named, left in (("2027 Kia Sportage EX-L", 2), ("2026 Kia Sportage EX", 1)):
+            self.message(ALPHA, "out", "2027-03-05", subject=f"Re: {named} out-the-door price")
+            counters = self.counters()
+            self.assertEqual(len(counters), left)
+            self.assertIn("2027 Kia Sportage EX of", counters[0])
+
+    def test_a_dealer_with_one_quote_is_not_countered_by_a_message_about_another_car(self):
+        self.message(BETA, "in", "2027-03-01", "1")
+        self.offer(GAMMA, 28500)
+        self.message(BETA, "out", "2027-03-05", summary="Counter on the 2027 Kia Sportage LX")
+        self.assertIn("counter", self.actions(BETA))
+        self.message(BETA, "out", "2027-03-06", summary="Counter at the lower price")
+        self.assertNotIn("counter", self.actions(BETA))
+
+    def test_the_second_draft_says_the_first_must_be_sent(self):
+        first = drafts.new_draft(self.ws, ALPHA, today=TODAY)["path"]
+        with self.assertRaises(ValidationError) as caught:
+            drafts.new_draft(self.ws, ALPHA, today=TODAY, vehicle_id="lx")
+        self.assertIn(f"drafts set {first} status=sent", caught.exception.errors[0])
 
     def test_unknown_vehicle_is_refused(self):
         with self.assertRaises(ValidationError):
