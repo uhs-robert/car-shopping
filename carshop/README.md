@@ -46,7 +46,7 @@ offers [offer row + car_id, car_sold, otd_number, discount, discount_pct, citabl
 best {overall: offer id|null, overall_citable: offer id|null, by_vehicle: {vehicle id: offer id|null}},
 trade {best: trade row|null, net_cost_best_offer: number|null},
 round {current, due, complete, overdue, awaiting_dealers [dealer id]},
-waiting {dealer id: {owes ("dealer"|"buyer"), since}},
+waiting {dealer id: {owes ("dealer"|"buyer"), since}}, guessed_counters [{dealer_id, message_id}],
 actions [{dealer_id, round, kind, text}]   kinds: first_contact, follow_up, set_vehicle, ask_itemized, confirm_financing, confirm_quote, counter, final_bid, buyers_order, task
 ```
 
@@ -61,7 +61,13 @@ actions [{dealer_id, round, kind, text}]   kinds: first_contact, follow_up, set_
 - A dealer's later itemized quote replaces their earlier one on the same car, unless both name different VINs or different financing conditions. One that does not state its condition or its vehicle replaces either. A replaced offer is `superseded` and never cited.
 - A dealer nobody undercuts is asked to confirm the quote (`round-2-confirm.md`) and gets no price. In visit mode and on the cheatsheet, a price to beat above theirs, with add-ons taken off, appears only with the limits. The round 4 follow-up then holds them to their own written price, or to none when that is not citable.
 
-`price_steps` adds `done`, read from the message log, which does not record what a message was. A counter is a round 2 message sent when there was a lower price to cite. A message that says "confirm" and not "counter" does not count, nor does one that names another configured car. With a dealer who quoted several cars the message must name the model and trim, and the year when two differ only by that. A counter sent in a thread titled with another configured trim therefore stays listed until its summary names this car. So does one the log cannot place, for instance when an offer has no date and the dealer's reply is not logged. A counter that was due before the round 3 request stays listed in later rounds.
+`price_steps` adds `done`, read from the message log. A message's optional `purpose` settles it: `price_request`, `counter`, `confirm` or `other`. Only an outbound `counter` counts as the counter, in any round, and only a round 2 `confirm` sent after their latest quote as the confirmation. Set it when logging, for example `carshop add messages dealer_id=... direction=out round=2 purpose=counter ...`.
+
+With no purpose, the tool guesses: a counter is a round 2 message sent when there was a lower price to cite, unless it says "confirm" and not "counter". `next` and the Actions page name each counter that is only a guess (`guessed_counters`). A message file without the column loads as it is and gains it on the next save. Restart a running dashboard after upgrading, since an older one drops the column when it saves a message.
+
+A message that names another configured car never counts. With a dealer who quoted several cars it must name the model and trim, and the year when two differ only by that. A counter in a thread titled with another configured trim therefore stays listed until its summary names this car. So does one with no purpose that the log cannot place, for instance when an offer has no date and the dealer's reply is not logged.
+
+A counter that was due before the round 3 request stays listed in later rounds.
 
 `waiting` comes from each dealer's latest message: by date, then by order in the table, with an undated message placed where it was logged. While the dealer owes the reply, only a counter or the first request of a new round is suggested, until the round's due date or the buying deadline is within 3 days or past.
 

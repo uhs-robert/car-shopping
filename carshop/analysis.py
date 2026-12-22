@@ -27,7 +27,7 @@ FINANCING_PHRASES = {
 # A dealer who owes an answer is left to chase the buyer until a due date is this close.
 REMIND_WITHIN_DAYS = 3
 
-LOG_AS_CONFIRM = "Put the word confirm in the message you log, so it is not taken for a counter."
+LOG_AS_CONFIRM = "Log it with purpose=confirm."
 
 # Said beside a price to beat whose car is gone. The price still counts; the owner decided that.
 SOLD_WARNING = "The car behind this price is marked sold, so there may be no car to buy at it."
@@ -360,7 +360,7 @@ def _cars_named(message: dict, vehicles: dict[str, dict]) -> set[str]:
 
 
 def _only_confirms(message: dict) -> bool:
-    """A confirmation is told from a counter by its own words, because an offer edited after the dealer
+    """With no purpose recorded, a confirmation is told from a counter by its own words, because an offer edited after the dealer
     answers looks as if it could have been cited all along."""
     text = f"{message['subject']} {message['summary']}".lower()
     return "confirm" in text and "counter" not in text
@@ -369,38 +369,57 @@ def _only_confirms(message: dict) -> bool:
 def price_steps(
     analyzed: list[dict], messages: list[dict], dealer_id: str, vehicles: dict[str, dict]
 ) -> list[dict]:
-    """`price_step` for each car the dealer has an itemized quote on, plus `done`: whether a round 2
-    message already said it. The log has no field for what a message was, so a counter is a round 2
-    message sent when there was a lower price to cite, unless it says it only confirms or
-    names another car. With several cars quoted it must name this one."""
+    """`price_step` for each car the dealer has an itemized quote on, plus `done`: whether a message
+    already said it, and `guessed_from`: the id of the message when that is only a guess.
+
+    A message's `purpose` settles it. Without one, a counter is a round 2 message sent when there was a
+    lower price to cite, unless it says it only confirms. A message that names another car never counts,
+    and with several cars quoted it must name this one.
+    """
     quotes = [o for o in current_offers(analyzed) if o["dealer_id"] == dealer_id and _is_itemized_total(o)]
     quoted_cars = list(dict.fromkeys(o["vehicle_id"] for o in quotes if o["vehicle_id"]))
-    round_two = [
-        i
-        for i, m in enumerate(messages)
-        if m["dealer_id"] == dealer_id and m["direction"] == "out" and m["round"] == "2"
-    ]
+    sent = [i for i, m in enumerate(messages) if m["dealer_id"] == dealer_id and m["direction"] == "out"]
     steps = []
     for vehicle_id in quoted_cars:
-        step = price_step(analyzed, dealer_id, vehicle_id)
-        about_car = [
-            i
-            for i in round_two
-            if vehicle_id in (named := _cars_named(messages[i], vehicles))
-            or (len(quoted_cars) == 1 and not named)
-        ]
-        if step["kind"] == "counter":
-            step["done"] = any(
-                _step_when_sent(analyzed, messages, i, dealer_id, vehicle_id)["kind"] == "counter"
-                for i in about_car
-                if not _only_confirms(messages[i])
-            )
-        else:
-            step["done"] = bool(step["own"]) and any(
-                _known_when_sent(step["own"], i, messages) for i in about_car
-            )
+        step = {**price_step(analyzed, dealer_id, vehicle_id), "done": False, "guessed_from": ""}
+        for i in sent:
+            named = _cars_named(messages[i], vehicles)
+            if vehicle_id not in named and (named or len(quoted_cars) > 1):
+                continue
+            purpose, in_round_two = messages[i]["purpose"], messages[i]["round"] == "2"
+            if step["kind"] == "counter":
+                recorded = purpose == "counter"
+                guessed = (
+                    not purpose
+                    and in_round_two
+                    and not _only_confirms(messages[i])
+                    and _step_when_sent(analyzed, messages, i, dealer_id, vehicle_id)["kind"] == "counter"
+                )
+            else:
+                known = bool(step["own"]) and _known_when_sent(
+                    step["own"], i, messages, if_unsure=purpose == "confirm"
+                )
+                recorded = known and in_round_two and purpose == "confirm"
+                guessed = known and in_round_two and not purpose
+            if recorded:
+                step.update(done=True, guessed_from="")
+                break
+            if guessed:
+                step.update(done=True, guessed_from=messages[i]["id"])
         steps.append(step)
     return steps
+
+
+def guessed_counters(
+    analyzed: list[dict], messages: list[dict], dealers: list[dict], vehicles: dict[str, dict]
+) -> list[dict]:
+    """[{dealer_id, message_id}] for each counter taken as sent from a message with no purpose."""
+    return [
+        {"dealer_id": dealer["id"], "message_id": step["guessed_from"]}
+        for dealer in _active_dealers(dealers)
+        for step in price_steps(analyzed, messages, dealer["id"], vehicles)
+        if step["kind"] == "counter" and step["guessed_from"]
+    ]
 
 
 def _step_when_sent(
@@ -545,6 +564,7 @@ def derive_actions(
                     text += f" Also {question}"
                 if len(steps) > 1:
                     text += " They quoted more than one car, so name this one in the message you log."
+                text += " Log it with purpose=counter."
                 add("counter", text, 2)
             elif question and may_write:
                 add("confirm_financing", f"{question[0].upper()}{question[1:]} {LOG_AS_CONFIRM}")
@@ -624,7 +644,8 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
     Keys: today, config, vehicles, dealers, offers (analyzed, each with car_id, car_sold and superseded),
     trade_offers, messages, tasks,
     best {overall, overall_citable, by_vehicle; all three are citable offers only}, trade {best, net_cost_best_offer},
-    round {current, due, complete, overdue, awaiting_dealers}, waiting (see who_owes), actions, incentive_names.
+    round {current, due, complete, overdue, awaiting_dealers}, waiting (see who_owes),
+    guessed_counters, actions, incentive_names.
     """
     now = _today(today)
     config = ws.read_config()
@@ -672,6 +693,9 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
         },
         "round": progress,
         "waiting": who_owes(rows["dealers"], rows["messages"]),
+        "guessed_counters": guessed_counters(analyzed, rows["messages"], rows["dealers"], vehicles)
+        if current > 1
+        else [],
         "actions": derive_actions(rows, config, analyzed, now, vehicles),
         "incentive_names": list(INCENTIVES),
     }

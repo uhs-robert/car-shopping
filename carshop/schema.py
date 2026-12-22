@@ -21,6 +21,8 @@ VIN = "vin"
 
 INCENTIVES = ("loyalty", "conquest", "military", "first_responder", "graduate", "finance_rebates")
 PAYMENT_METHODS = ("cash", "outside_loan", "dealer_financing")
+# What a message was for. Empty means nobody recorded it.
+MESSAGE_PURPOSES = ("price_request", "counter", "confirm", "other")
 MSRP_SOURCES = ("sticker", "quoted", "unknown")
 ROUNDS = (1, 2, 3, 4)
 AVAILABILITY = ("for_sale", "in_transit", "not_listed", "sold")
@@ -158,6 +160,7 @@ TABLES: dict[str, Table] = {
                 _f("direction", CHOICE, ("in", "out"), required=True),
                 _f("channel", CHOICE, ("form", "email", "phone", "visit")),
                 _f("round", INT),
+                _f("purpose", CHOICE, MESSAGE_PURPOSES),
                 _f("subject"),
                 _f("summary"),
                 _f("mail_id"),

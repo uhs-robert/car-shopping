@@ -3,7 +3,7 @@
 import io
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from pathlib import Path
 
@@ -381,6 +381,73 @@ class UndatedOfferTests(RivalTestCase):
         self.message(BETA, "out", "2027-03-05", "3")
         self.ws.set_setting("rounds.current", 3)
         self.assertIn("counter", self.actions(BETA))
+
+
+class PurposeTests(RivalTestCase):
+    def setUp(self):
+        super().setUp()
+        self.offer(ALPHA, 30000, date="2027-03-01")
+        self.offer(BETA, 31000, date="2027-03-01")
+
+    def next_output(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.main(["--workspace", str(self.ws.path), "next"])
+        return out.getvalue()
+
+    def test_only_a_message_recorded_as_a_counter_is_the_counter(self):
+        for purpose in ("other", "price_request", "confirm"):
+            self.message(BETA, "out", "2027-03-05", purpose=purpose, summary="Counter at $30,000")
+            self.assertIn("counter", self.actions(BETA), purpose)
+        self.message(BETA, "in", "2027-03-05", purpose="counter")
+        self.assertIn("counter", self.actions(BETA))
+        self.message(BETA, "out", "2027-03-05", "3", purpose="counter", summary="Asked to confirm the VIN")
+        self.assertNotIn("counter", self.actions(BETA))
+        self.assertEqual(self.state()["guessed_counters"], [])
+
+    def test_only_a_message_recorded_as_confirm_is_the_confirmation(self):
+        self.message(ALPHA, "out", "2027-03-05", purpose="other")
+        self.message(ALPHA, "in", "2027-03-06")
+        self.assertIn("confirm_quote", self.actions(ALPHA))
+        self.message(ALPHA, "out", "2027-03-06", purpose="confirm")
+        self.message(ALPHA, "in", "2027-03-07")
+        self.assertNotIn("confirm_quote", self.actions(ALPHA))
+
+    def test_a_message_without_a_purpose_is_guessed_and_next_says_so(self):
+        sent = self.message(BETA, "out", "2027-03-05", summary="Wrote back")
+        self.assertNotIn("counter", self.actions(BETA))
+        self.assertIn(f"Beta counts as countered by a guess from message {sent['id']}", self.next_output())
+        self.ws.update_row("messages", sent["id"], {"purpose": "counter"})
+        self.assertNotIn("guess", self.next_output())
+
+    def test_a_recorded_counter_must_still_name_the_car_when_two_were_quoted(self):
+        self.offer(BETA, 29000, vehicle="lx", date="2027-03-01")
+        self.message(BETA, "out", "2027-03-05", purpose="counter", summary="Cited $30,000")
+        self.assertIn("counter", self.actions(BETA))
+        self.message(BETA, "out", "2027-03-05", purpose="counter", summary="Sportage EX, $30,000")
+        self.assertNotIn("counter", self.actions(BETA))
+
+    def test_a_message_file_without_the_column_loads_and_gains_it_on_save(self):
+        path = self.ws.table_path("messages")
+        path.write_text(
+            "id,dealer_id,date,direction,channel,round,subject,summary,mail_id\r\n"
+            "m1,beta,2027-03-05,out,email,2,Re: price,Cited our number,77\r\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(self.ws.read_table("messages")[0]["purpose"], "")
+        self.assertNotIn("counter", self.actions(BETA))
+        self.message(BETA, "in", "2027-03-06")
+        first = self.ws.read_table("messages")[0]
+        self.assertEqual((first["purpose"], first["subject"], first["mail_id"]), ("", "Re: price", "77"))
+        self.assertIn("purpose", path.read_text(encoding="utf-8").splitlines()[0])
+
+    def test_the_cli_sets_a_purpose_and_refuses_an_unknown_one(self):
+        add = ["--workspace", str(self.ws.path), "add", "messages", "dealer_id=beta", "direction=out"]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main([*add, "purpose=counter"]), 0)
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main([*add, "purpose=thanks"]), 2)
+        self.assertIn("purpose must be one of", err.getvalue())
 
 
 class TwoCarTests(RivalTestCase):
