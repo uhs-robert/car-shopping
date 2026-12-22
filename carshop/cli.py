@@ -231,9 +231,10 @@ def cmd_specs(args) -> int:
 def cmd_pictures(args) -> int:
     ws = _workspace(args)
     if args.pictures_command == "add":
-        row = pictures.add_picture(
+        add = pictures.add_picture if args.url is None else pictures.add_picture_from_url
+        row = add(
             ws,
-            args.file,
+            args.file if args.url is None else args.url,
             args.view,
             vin=args.vin or "",
             vehicle_id=args.vehicle or "",
@@ -415,11 +416,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("pictures", help="pictures of a car or a model, kept in the workspace")
     ps = p.add_subparsers(dest="pictures_command", required=True)
-    c = ps.add_parser("add", help="copy a JPEG, PNG or WebP file into the workspace")
+    c = ps.add_parser("add", help="save a JPEG, PNG or WebP picture in the workspace")
     subject = c.add_mutually_exclusive_group(required=True)
     subject.add_argument("--vin", help="a picture of this one car")
     subject.add_argument("--vehicle", metavar="ID", help="a picture of the model")
-    c.add_argument("--file", required=True, help="the picture to copy")
+    origin = c.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--file", help="the picture to copy")
+    origin.add_argument("--url", help="web address of the picture to download")
     c.add_argument("--view", required=True, choices=schema.PICTURE_VIEWS)
     c.add_argument("--page", help="address of the page the picture came from")
     c.add_argument("--credit", help="who the picture is from, e.g. the dealer or the maker")

@@ -8,12 +8,19 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import http.client
+import ipaddress
 import os
 import re
+import socket
+import ssl
 import stat
+import threading
+import time
 import zlib
 from datetime import date
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 from carshop import schema
 from carshop.schema import ValidationError
@@ -23,6 +30,15 @@ from carshop.workspace import Workspace
 # picture would show it under the new record.
 LAST_ID_FILE = ".last_id"
 _NUMBERED = re.compile(r"p([0-9]+)(\..*)?")
+
+# Addresses to download come from listing text, which anyone can write.
+_PORTS = (80, 443)
+_GLOBAL_IPV6 = ipaddress.ip_network("2000::/3")
+_MAX_REDIRECTS = 3
+_SOCKET_SECONDS = 10
+_DOWNLOAD_SECONDS = 30
+_USER_AGENT = "carshop"
+_BY_HAND = "Save the picture by hand in your browser and add it with --file."
 
 
 def add_picture(
@@ -40,35 +56,91 @@ def add_picture(
     extension = image_type(data)
     if extension is None:
         raise ValidationError([f"{source} is not a complete JPEG, PNG or WebP picture"])
+    return _store(ws, data, extension, view, vin, vehicle_id, source_url, credit, today)
+
+
+def add_picture_from_url(
+    ws: Workspace,
+    url: str,
+    view: str,
+    vin: str = "",
+    vehicle_id: str = "",
+    source_url: str = "",
+    credit: str = "",
+    today: date | None = None,
+) -> dict[str, str]:
+    """Download the picture at `url` and record it, with `url` as its source when no page is given."""
+    _split_address(url)
+    source_url = source_url.strip() or url
+    # A mistake should not contact the site. _store checks again under the lock; the number and
+    # extension here only stand in for the ones it will choose.
+    _new_row(ws, ws.read_table("pictures"), 1, "jpg", view, vin, vehicle_id, source_url, credit, today)
+    data = _download(url)
+    extension = image_type(data)
+    if extension is None:
+        raise ValidationError(
+            [f"the address did not return a complete JPEG, PNG or WebP picture. {_BY_HAND}"]
+        )
+    return _store(ws, data, extension, view, vin, vehicle_id, source_url, credit, today)
+
+
+def _store(
+    ws: Workspace,
+    data: bytes,
+    extension: str,
+    view: str,
+    vin: str,
+    vehicle_id: str,
+    source_url: str,
+    credit: str,
+    today: date | None,
+) -> dict[str, str]:
     folder = ws.pictures_dir
     with ws.pictures_lock():
         if folder.is_symlink():
             raise ValidationError([f"{folder} is a symlink; pictures need a real folder"])
         rows = ws.read_table("pictures")
         number = _highest_number(ws, rows) + 1
-        row = schema.validate_row(
-            "pictures",
-            {
-                "id": f"p{number}",
-                "vehicle_id": vehicle_id,
-                "vin": vin,
-                "view": view,
-                "file": f"p{number}.{extension}",
-                "source_url": source_url,
-                "credit": credit,
-                "saved_on": (today or date.today()).isoformat(),
-            },
-            vehicle_ids={v["id"] for v in ws.read_table("vehicles")},
-        )
-        subject = _subject(row)
-        if sum(_subject(r) == subject for r in rows) >= schema.MAX_PICTURES:
-            raise ValidationError(
-                [f"already {schema.MAX_PICTURES} pictures there; remove one before adding another"]
-            )
+        row = _new_row(ws, rows, number, extension, view, vin, vehicle_id, source_url, credit, today)
         folder.mkdir(exist_ok=True)
         _write_durably(folder / LAST_ID_FILE, str(number).encode())
         _write_durably(folder / row["file"], data)
         ws.write_table("pictures", [*rows, row])
+    return row
+
+
+def _new_row(
+    ws: Workspace,
+    rows: list[dict],
+    number: int,
+    extension: str,
+    view: str,
+    vin: str,
+    vehicle_id: str,
+    source_url: str,
+    credit: str,
+    today: date | None,
+) -> dict[str, str]:
+    """The record for one more picture, or ValidationError if `rows` cannot take it."""
+    row = schema.validate_row(
+        "pictures",
+        {
+            "id": f"p{number}",
+            "vehicle_id": vehicle_id,
+            "vin": vin,
+            "view": view,
+            "file": f"p{number}.{extension}",
+            "source_url": source_url,
+            "credit": credit,
+            "saved_on": (today or date.today()).isoformat(),
+        },
+        vehicle_ids={v["id"] for v in ws.read_table("vehicles")},
+    )
+    subject = _subject(row)
+    if sum(_subject(r) == subject for r in rows) >= schema.MAX_PICTURES:
+        raise ValidationError(
+            [f"already {schema.MAX_PICTURES} pictures there; remove one before adding another"]
+        )
     return row
 
 
@@ -226,6 +298,201 @@ def _read_source(path: Path) -> bytes:
     if len(data) > limit:
         raise ValidationError([f"{path} is over {limit // (1024 * 1024)} MB"])
     return data
+
+
+def _download(url: str) -> bytes:
+    """The body at a public web address, within the size and time limits. A site that says no is
+    final: nothing here retries or changes what it sends."""
+    deadline = time.monotonic() + _DOWNLOAD_SECONDS
+    on_https = False
+    location = None
+    for _ in range(_MAX_REDIRECTS + 1):
+        try:
+            if location is not None:
+                url = _join_address(url, location)
+            scheme, host, port, target = _split_address(url)
+            if on_https and scheme != "https":
+                raise ValidationError(["it goes from https to http"])
+            addresses = _public_addresses(host, port)
+        except ValidationError as exc:
+            if location is None:
+                raise
+            # The address at fault is the site's, not the one that was typed.
+            reason = f"the site redirected to an address the tool does not follow: {exc.errors[0]}"
+            raise ValidationError([f"{reason}. {_BY_HAND}"]) from None
+        on_https = scheme == "https"
+        body, location = _request(scheme, host, port, target, addresses, deadline)
+        if location is None:
+            return body
+    raise ValidationError([f"the site redirected more than {_MAX_REDIRECTS} times. {_BY_HAND}"])
+
+
+def _join_address(url: str, location: str) -> str:
+    """Where a redirect from `url` leads. `location` is checked first, since urljoin drops tabs."""
+    _require_printable_ascii(location)
+    try:
+        return urljoin(url, location)
+    except ValueError:
+        raise ValidationError(["the site redirected to an address that is not valid"]) from None
+
+
+def _require_printable_ascii(url: str) -> None:
+    if not re.fullmatch(r"[!-~]+", url):
+        raise ValidationError(["the address has spaces, control characters or non-ASCII characters"])
+
+
+def _split_address(url: str) -> tuple[str, str, int, str]:
+    """Scheme, host, port and request target. No message quotes the address, which could carry
+    terminal control characters."""
+    # Checked before parsing, since urlsplit silently drops tabs and newlines.
+    _require_printable_ascii(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise ValidationError(["the address is not a valid web address"]) from None
+    if parts.scheme not in ("http", "https"):
+        raise ValidationError(["only http and https addresses can be downloaded"])
+    if "@" in parts.netloc:
+        raise ValidationError(["refusing an address with a user name or password in it"])
+    host = parts.hostname
+    if not host or not re.fullmatch(r"[a-z0-9._:-]+", host):
+        raise ValidationError(["the address has no usable host name"])
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    if port not in _PORTS:
+        raise ValidationError(["only ports 80 and 443 are allowed"])
+    target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    return parts.scheme, host, port, target
+
+
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if ip.version == 6:
+        # Several forms carry an IPv4 address that may be private. Mapped and NAT64 addresses are
+        # outside the global unicast block; 6to4, Teredo and ISATAP are inside it and need naming.
+        isatap = (int(ip) >> 32) & 0xFDFFFFFF == 0x5EFE
+        if ip not in _GLOBAL_IPV6 or ip.sixtofour or ip.teredo or isatap:
+            return False
+    # is_global alone lets multicast through.
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+def _public_addresses(host: str, port: int) -> list[tuple]:
+    """What `host` resolves to, as getaddrinfo entries, only if every one of them is public."""
+    try:
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        raise ValidationError([f"cannot find the host {host}"]) from None
+    if not all(_is_public(entry[4][0]) for entry in found):
+        raise ValidationError([f"refusing {host}: it is not a public internet address"])
+    return found
+
+
+def _connect(host: str, addresses: list[tuple], deadline: float) -> socket.socket:
+    """A socket to one of the checked `addresses`. Connecting to those, not to the name again,
+    keeps a second DNS answer from pointing somewhere else."""
+    for family, kind, protocol, _, address in addresses:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        sock = None
+        try:
+            sock = socket.socket(family, kind, protocol)
+            sock.settimeout(min(_SOCKET_SECONDS, remaining))
+            sock.connect(address)
+            sock.settimeout(_SOCKET_SECONDS)
+            return sock
+        except OSError:
+            if sock:
+                sock.close()
+    raise ValidationError([f"cannot connect to {host}. {_BY_HAND}"])
+
+
+def _tls_context() -> ssl.SSLContext:
+    return ssl.create_default_context()
+
+
+def _cut_connection(sock: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def _request(
+    scheme: str, host: str, port: int, target: str, addresses: list[tuple], deadline: float
+) -> tuple[bytes, str | None]:
+    """One GET: the body, or where the site redirects to. http.client reads no proxy settings and
+    keeps no cookies."""
+    sock = _connect(host, addresses, deadline)
+    # A socket timeout restarts with every byte, so a slow drip is ended from outside. The duplicate
+    # still reaches the connection after TLS has wrapped the original.
+    duplicate = sock.dup()
+    watchdog = threading.Timer(max(0, deadline - time.monotonic()), _cut_connection, [duplicate])
+    watchdog.daemon = True
+    watchdog.start()
+    connection = http.client.HTTPConnection(host, port)
+    failure, result = "", (b"", None)
+    try:
+        if scheme == "https":
+            connection.default_port = 443
+            sock = _tls_context().wrap_socket(sock, server_hostname=host)
+        connection.sock = sock
+        connection.request(
+            "GET",
+            target,
+            headers={
+                "User-Agent": _USER_AGENT,
+                "Accept": "image/jpeg, image/png, image/webp",
+                "Connection": "close",
+            },
+        )
+        result = _read_response(connection.getresponse())
+    # First, because it is a ValueError and its message is already the one to show.
+    except ValidationError as exc:
+        failure = exc.errors[0]
+    except ssl.SSLCertVerificationError:
+        failure = f"the certificate of {host} could not be verified. {_BY_HAND}"
+    except TimeoutError:
+        failure = f"{host} took too long to answer. {_BY_HAND}"
+    # The exception text can quote the response, so it is not passed on.
+    except (OSError, http.client.HTTPException, ValueError):
+        failure = f"the download from {host} failed. {_BY_HAND}"
+    finally:
+        watchdog.cancel()
+        watchdog.join()
+        duplicate.close()
+        connection.close()
+        sock.close()
+    # A cut connection can look like a normal end of the body.
+    if time.monotonic() >= deadline:
+        failure = f"the download took longer than {_DOWNLOAD_SECONDS} seconds. {_BY_HAND}"
+    if failure:
+        raise ValidationError([failure])
+    return result
+
+
+def _read_response(response: http.client.HTTPResponse) -> tuple[bytes, str | None]:
+    if response.status in (301, 302, 303, 307, 308):
+        location = response.getheader("Location")
+        if location:
+            return b"", location
+    if response.status != 200:
+        raise ValidationError([f"the site refused (HTTP {response.status}). {_BY_HAND}"])
+    if response.getheader("Content-Encoding", "identity").strip().lower() not in ("", "identity"):
+        raise ValidationError([f"the site sent a compressed body, which is not unpacked. {_BY_HAND}"])
+    limit = schema.MAX_PICTURE_BYTES
+    too_big = f"the picture is over {limit // (1024 * 1024)} MB"
+    if response.length is not None and response.length > limit:
+        raise ValidationError([too_big])
+    body = bytearray()
+    while chunk := response.read(64 * 1024):
+        body += chunk
+        if len(body) > limit:
+            raise ValidationError([too_big])
+    # What is left of Content-Length never arrived.
+    if response.length:
+        raise ValidationError([f"the download was cut off. {_BY_HAND}"])
+    return bytes(body), None
 
 
 def _highest_number(ws: Workspace, rows: list[dict]) -> int:
