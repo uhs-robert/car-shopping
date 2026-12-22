@@ -392,6 +392,25 @@ class TacticsDataTests(unittest.TestCase):
         self.assertEqual(len(first), 8)
         self.assertTrue(all(len(r["say"].split()) <= 10 for r in first))
 
+    def test_dodging_and_quote_cards_answer_by_email_and_by_phone(self):
+        cards = {card["name"]: card["replies"] for card in export.load_tactics_data()["tactics"]}
+        for name in ("Dodging the price", '"Show me the quote"'):
+            for channel in ("Email", "Phone"):
+                with self.subTest(card=name, channel=channel):
+                    self.assertTrue(any(reply.startswith(channel) for reply in cards[name]))
+
+    def test_no_reply_promises_privacy_or_hides_which_car_was_quoted(self):
+        text = json.dumps(export.load_tactics_data()).lower()
+        for phrase in ("quote private", "quotes private", "comparable"):
+            self.assertNotIn(phrase, text)
+
+    def test_the_push_without_a_lower_rival_claims_no_other_price(self):
+        line = WORDS["push_no_rival"]
+        self.assertIn("sign today", line)
+        self.assertIn("price on paper stands", line)
+        for claim in ("I have", "beat", "other"):
+            self.assertNotIn(claim, line)
+
 
 if __name__ == "__main__":
     unittest.main()

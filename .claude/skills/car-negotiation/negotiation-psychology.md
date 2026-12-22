@@ -4,18 +4,46 @@ Honest persuasion only. Every move below uses true statements: a real written nu
 
 ## Moves to use
 
-- **Anchor with a written number.** Cite the best written out-the-door (OTD) price on "a comparable vehicle", never the rival's name. A believable number plus a request to beat it keeps dealers competing; a far-off figure gets ignored. Sources: https://www.jalopnik.com/why-are-dealers-refusing-to-negotiate-if-i-make-a-reall-1842917825/ , https://caredge.com/deal-school/negotiate
+- **Anchor with a written number.** Cite the lowest written out-the-door (OTD) price on the same model and trim, and name that car, never the rival. A vague description invites "which car?" and "show me". A believable number plus a request to beat it keeps dealers competing; a far-off figure gets ignored. Sources: https://www.jalopnik.com/why-are-dealers-refusing-to-negotiate-if-i-make-a-reall-1842917825/ , https://caredge.com/deal-school/negotiate
 - **Calibrated questions.** "What" and "how" questions make the dealer solve the problem: "What would it take to get to $X out the door?" or "How can we get your OTD to that?" Deliver them sincerely, not sarcastically. Sources: https://www.shortform.com/blog/?p=23177 , https://www.cnbc.com/2017/03/01/former-fbi-agent-says-this-is-the-best-way-to-start-any-negotiation.html
 - **No-oriented questions.** "Would it be unreasonable to ask for $X out the door in writing by Friday?" invites a counter instead of a refusal. Source: https://www.scienceofpeople.com/never-split-difference-summary/
 - **Say the number once, then silence.** State the target ("I can sign at $X out the door"), stop talking and let the other side fill the gap. Mirroring the last few words of a reply ("Can't go lower?") works the same way. Use it in store and on the phone. Source: https://www.scienceofpeople.com/never-split-difference-summary/
-- **Deadlines that are real.** A sealed-bid round with a fixed date near a sales-target date (end of month or year-end, before any holiday closure) gives dealers a reason to bid their best. Weak source, so treat it as plausible: https://www.fightingchance.com/
+- **Deadlines that are real.** A round of best written prices with a fixed date near a sales-target date (end of month or year-end, before any holiday closure) gives dealers a reason to bid their best. Weak source, so treat it as plausible: https://www.fightingchance.com/
 - **The carrot.** "Once we land on numbers that work, I'm ready to come in, test drive and sign" gives dealers a reason to put in the work. It promises a visit to whoever wins, never to one dealer.
 - **Make dealers compete.** Ask many same-brand dealers, including far ones, and stay flexible on color and on trims with the same equipment, so more VINs and aged stock qualify. Sources: https://www.fightingchance.com/ , https://www.jalopnik.com/2076347/tips-negotiate-best-deal-possible-car/
 - **Small written yeses first (consistency).** Get a written confirmation that the VIN is available and an itemized sheet is coming before asking for the lowest number. Source: https://fs.blog/influence/
 - **Give something real (reciprocity).** Pair an ask with a true concession: a firm decision date, fast signing, flexibility on color or delivery. Sources: https://fs.blog/influence/ , https://caredge.com/guides/negotiate-a-car-by-email
 - **Ask for the decision maker.** Request the internet sales manager or sales manager by name; salespeople may lack authority. Sources: https://caredge.com/deal-school/contact-the-dealer , https://caredge.com/guides/negotiate-a-car-by-email
-- **The walkout.** In store, push once with the written number, then leave if they will not beat it, and ask for their number as a buyer's order by email. An emailed number is not a contract, so a dealer may retrade at the desk; buy at the written price or leave. Wasting a dealer's time is not the aim; the point is that leaving is real. Sources: https://jalopnik.com/what-to-do-when-a-dealer-doesnt-honor-their-written-pri-1792709417 , https://www.jalopnik.com/2076347/tips-negotiate-best-deal-possible-car/
+- **The walkout.** In store, push once with another dealer's lower written number, then leave if they will not beat it, and ask for their number as a buyer's order by email. An emailed number is not a contract, so a dealer may retrade at the desk; buy at the written price or leave. Wasting a dealer's time is not the aim; the point is that leaving is real. Sources: https://jalopnik.com/what-to-do-when-a-dealer-doesnt-honor-their-written-pri-1792709417 , https://www.jalopnik.com/2076347/tips-negotiate-best-deal-possible-car/
 - **Tone.** Friendly but confident; tell dealers you want a competitive price and an easy process. Telling them you know their tricks backfires. Source: https://caredge.com/guides/negotiate-a-car-by-email
+
+## The dealer who is already lowest
+
+Asking this dealer to go lower while others are still answering has nothing behind it: "Others are quoting, what is your best?" leads straight to "what are the quotes?" So their number is used to push everyone else first, while they confirm that it is real. A price far below the rest is often missing a fee or needs their financing.
+
+Do not tell them they are lowest. It takes away their reason to move, and nothing you say afterwards puts it back. If they press, "I'm not going to get into where anyone stands" is true whether or not someone is lower.
+
+The buyer's own number waits for the store visit, because an accepted one ends the negotiation before the other dealers' best prices are in. It works without another quote: the number is the buyer's, and what it buys is a finished sale today. That means the buyer must really be willing to sign at it.
+
+- Take it from named lines where possible: an add-on, or the same amount off the price for a fee that cannot move. Otherwise about 1 to 2 percent below their total, which is judgment and not a researched figure.
+- Do not call it a budget unless it is one, and do not present it as another dealer's price.
+- The gap to the second-lowest price is what the buyer loses if this dealer walks away. The wider it is, the gentler the push.
+
+**The early offer (exception).** For a scarce car, a quote about to expire, or a buyer glad to be finished at that number. It is a real commitment, so the buyer has driven the model and chosen it:
+
+> Hi [name], I'd like to finish this with you. If you can do [your own number] out the door on VIN [VIN], no add-ons, I'll stop shopping and come in [day] to drive it and sign, as long as the car is as described. If that works, please send the buyer's order at that total by [deadline].
+
+By phone: "If you can do [your own number] out the door, I'll stop shopping and sign [day]. Can you get that approved?" Then stay quiet. If they ask whose number it is: "It's my own. It's the price at which I stop looking."
+
+Evidence: moderate for keeping rival prices out of sight and for asking everyone by one deadline, weak for the size of the gain. In lab experiments for the Federal Trade Commission, buyers who could prove their best offer paid more than those who could not when there were four sellers, with no clear difference at two: https://www.ftc.gov/sites/default/files/documents/reports/effect-offer-verifiability-relationship-between-auctions-and-multilateral-negotiations/wp244_0.pdf . No study found tests pushing a car dealer who is already lowest.
+
+## When a dealer asks to see the quote
+
+The request can be honest (a manager wants proof) or a way to avoid giving a number. The steps in the skill suit both, since each one asks for the dealer's own total before it gives anything more. A total marked "subject to seeing the competing quote" takes away the honest objection: they risk nothing by naming it.
+
+A copy comes last because it shows exactly how little they have to beat. Even a small beat is still worth having, since it becomes the new number for everyone else, and that is why it is traded for a written promise and not given away.
+
+Before a copy goes out, black out the dealer's name and logo, people, contact details, the VIN, the stock number, and any separate dealer fee whose name or amount could identify them. Cover the buyer's own address and phone too. Send a flattened image, not a PDF with boxes drawn over live text, and give it a neutral file name with its metadata removed.
 
 ## Cialdini's principles as dealer tactics to recognise
 
