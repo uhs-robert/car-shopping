@@ -99,18 +99,23 @@ const number_or_null = (v) => (is_blank(v) ? null : Number(v));
 const compare_values = (a, b) => (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "en", { numeric: true, sensitivity: "base" }));
 const least = (values) => values.filter((v) => !is_blank(v)).sort(compare_values)[0] ?? null;
 
+// A value in parts is ordered part by part, and blanks stay last in both directions.
+function order_values(a, b, direction) {
+  const x = [a].flat(), y = [b].flat();
+  for (let i = 0; i < x.length; i++) {
+    const order = is_blank(x[i]) || is_blank(y[i]) ? is_blank(x[i]) - is_blank(y[i]) : direction * compare_values(x[i], y[i]);
+    if (order) return order;
+  }
+  return 0;
+}
+
 /* One table's `items` in the chosen order, with its heading cells and the "Sort by" menu for when
    the headings are hidden. A column is { label, value(item), words? }; without `value` it cannot be
-   sorted. `initial` names the column the items already arrive sorted by. */
+   sorted. `initial` names the column and direction the items already arrive in. */
 function sort_table(key, columns, items, initial) {
   const sort = sorts[key] || initial;
   const chosen = sort && columns.find((c) => c.value && c.label === sort.column);
-  const sorted = !chosen ? items : [...items].sort((a, b) => {
-    const x = chosen.value(a), y = chosen.value(b);
-    // Blanks stay last in both directions.
-    if (is_blank(x) || is_blank(y)) return is_blank(x) - is_blank(y);
-    return sort.direction * compare_values(x, y);
-  });
+  const sorted = !chosen ? items : [...items].sort((a, b) => order_values(chosen.value(a), chosen.value(b), sort.direction));
   const heads = columns.map((c) => {
     if (!c.value) return `<th>${esc(c.label)}</th>`;
     const on = c === chosen ? sort.direction : 0;
@@ -123,10 +128,13 @@ function sort_table(key, columns, items, initial) {
 function sort_menu(key, columns, items, sort, initial) {
   const words = (c) => {
     const first = items.map(c.value).find((v) => !is_blank(v));
-    if (typeof first === "number") return ["low to high", "high to low"];
+    if (first === undefined) return ["ascending", "descending"];
+    if (typeof first === "number" || /^\d+$/.test(first)) return ["low to high", "high to low"];
     return /^\d{4}-\d\d-\d\d$/.test(first) ? ["earliest first", "latest first"] : ["A to Z", "Z to A"];
   };
-  const options = columns.filter((c) => c.value && items.some((item) => !is_blank(c.value(item)))).flatMap((c) => (c.words || words(c)).map((text, i) => {
+  // The applied column stays listed even when blank in every row, or the menu would name another one.
+  const offered = (c) => c.value && (c.label === sort?.column || items.some((item) => !is_blank(c.value(item))));
+  const options = columns.filter(offered).flatMap((c) => (c.words || words(c)).map((text, i) => {
     const direction = i ? -1 : 1;
     const selected = sort && sort.column === c.label && sort.direction === direction;
     return `<option value="${direction}:${esc(c.label)}" ${selected ? "selected" : ""}>${esc(c.label)}: ${text}</option>`;
@@ -145,12 +153,12 @@ function render_keeping_focus(control, selector) {
 
 // With "stack", a phone shows each row as a card, naming every value by its column. A column with
 // no heading holds buttons and is not sortable.
-function table_html(key, headers, rows, cls = "") {
+function table_html(key, headers, rows, cls = "", initial) {
   if (!rows.length) return '<p class="muted">Nothing here yet.</p>';
   const cell = (c) => (c && c.html !== undefined ? c.html : esc(c && c.text !== undefined ? c.text : c));
   const sort_value = (c) => (c && typeof c === "object" ? (c.sort !== undefined ? c.sort : c.text) : c);
   const columns = headers.map((label, i) => ({ label, value: label ? (cells) => sort_value(cells[i]) : null }));
-  const sorted = sort_table(key, columns, rows);
+  const sorted = sort_table(key, columns, rows, initial);
   const td = (c, i) => `<td${c && c.num ? ' class="num"' : ""}${cls && headers[i] && i ? ` data-label="${esc(headers[i])}"` : ""}>${cls ? `<span>${cell(c)}</span>` : cell(c)}</td>`;
   return `${cls ? sorted.menu : ""}<div class="table_wrap"><table class="${cls}"><thead><tr>${sorted.heads}</tr></thead><tbody>${sorted.items
     .map((cells) => `<tr>${cells.map(td).join("")}</tr>`)

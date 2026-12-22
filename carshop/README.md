@@ -87,7 +87,7 @@ picture {id, view, source_url, credit, saved_on}
 fact {value|null, varies, source, source_url, checked_on, note, from_model}
 ```
 
-`cars` is ordered by the price the dashboard shows for each (`best_offer`, else `other_offer`), then advertised price, then id; `carshop cars list` and its `--json` follow it. `best_offer` is the lowest citable offer that has not been replaced and `other_offer` the lowest one nobody can cite. A null `value` is unknown and is never compared.
+`cars`, and each model's `car_ids`, are ordered by the price the dashboard shows for each (`best_offer`, else `other_offer`), then advertised price, then id; `carshop cars list` and its `--json` follow it. `best_offer` is the lowest citable offer that has not been replaced and `other_offer` the lowest one nobody can cite. A null `value` is unknown and is never compared.
 
 ### Line-item check
 
