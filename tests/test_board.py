@@ -111,6 +111,14 @@ class RowTests(BoardTestCase):
                 self.assertEqual((line["price"], line["to_target"]["amount"]), (32000, 1500))
                 self.ws.delete_row("offers", note["id"])
 
+    def test_a_spoken_price_on_a_second_car_never_leads_the_row(self):
+        self.offer(ALPHA, 32000, vin=VIN_A)
+        self.offer(ALPHA, 29000, otd_kind="estimate", vin=VIN_B)
+        self.offer(BETA, 31000)
+        self.assertEqual([r["dealer_id"] for r in self.rows()], [BETA, ALPHA])
+        row = self.rows()[1]
+        self.assertEqual((row["price"], [line["price"] for line in row["lines"]]), (32000, [32000, 29000]))
+
     def test_an_offer_with_no_total_is_not_filed_as_replaced(self):
         self.offer(ALPHA, 31000)
         advertised = self.ws.add_row(
@@ -164,6 +172,22 @@ class NewerTotalTests(BoardTestCase):
                 self.assertEqual(self.prices(), [30000, 30500])
                 self.assertEqual(self.cited(BETA), [(30000.0, "without")])
                 self.ws.delete_row("offers", note["id"])
+
+    def test_a_spoken_or_advertised_price_never_replaces_a_written_total(self):
+        self.total(ALPHA, 29000, date="2027-03-05")
+        for kind, method in (("estimate", "cash"), ("advertised", "cash"), ("estimate", "")):
+            with self.subTest(kind=kind, method=method):
+                note = self.offer(ALPHA, 28000, method, otd_kind=kind, date="2027-03-06")
+                condition = "without" if method else "unconfirmed"
+                self.assertIn(28000, self.prices(condition))
+                self.assertEqual(self.prices()[0], 29000)
+                self.assertEqual(self.rows()[0]["price"], 29000)
+                self.assertEqual(self.state()["board"]["history"], [])
+                self.ws.delete_row("offers", note["id"])
+        self.offer(ALPHA, 28500, otd_kind="estimate", date="2027-03-06")
+        self.total(ALPHA, 29200, date="2027-03-07")
+        self.assertEqual(self.prices(), [29200, 30000])
+        self.assertEqual(len(self.state()["board"]["history"]), 2)
 
     def test_only_the_latest_written_total_decides(self):
         self.total(ALPHA, 30500, date="2027-03-05")
