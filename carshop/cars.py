@@ -1,7 +1,8 @@
 """The cars section: every car with a VIN, what is known about it, and the same per model.
 
-The list is built on every read from the VINs on offers and the rows of `cars` and `specs`, so a
-workspace from before either table existed shows its cars without anything being written.
+The list is built on every read from the VINs on offers and the rows of `cars`, `specs` and
+`pictures`, so a workspace from before those tables existed shows its cars without anything being
+written.
 """
 
 from __future__ import annotations
@@ -33,7 +34,8 @@ def with_cars(ws: Workspace, state: dict) -> dict:
         if offer["car_id"]:
             offers.setdefault(offer["car_id"], []).append(offer)
     today = date.fromisoformat(state["today"])
-    vins = dict.fromkeys([*offers, *saved_rows, *car_facts])
+    pictured = (schema.car_id(r["vin"]) for r in ws.read_table("pictures"))
+    vins = dict.fromkeys([*offers, *saved_rows, *car_facts, *filter(None, pictured)])
     all_cars = [
         _car(vin, saved_rows.get(vin), offers.get(vin, []), car_facts.get(vin, {}), model_facts, today)
         for vin in vins

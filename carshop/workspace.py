@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import os
@@ -10,6 +11,11 @@ import shutil
 import tomllib
 from datetime import date, datetime
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 from carshop import schema
 from carshop.schema import TABLES, ValidationError
@@ -147,6 +153,20 @@ class Workspace:
         self.write_config(config)
         return value
 
+    # pictures
+    @property
+    def pictures_dir(self) -> Path:
+        return self.path / "pictures"
+
+    @contextlib.contextmanager
+    def pictures_lock(self):
+        """Hold while changing pictures.csv or the folder: the CLI and the dashboard are separate
+        processes, so the server's thread lock does not cover them. No-op without fcntl."""
+        with (self.path / ".pictures.lock").open("a") as handle:
+            if fcntl:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+
     # tables
     def table_path(self, table: str) -> Path:
         return self.path / f"{table}.csv"
@@ -196,6 +216,8 @@ class Workspace:
 
     def add_row(self, table: str, fields: dict) -> dict[str, str]:
         _table_spec(table)
+        if table == "pictures":
+            raise ValidationError(["add a picture with `pictures add`, which stores its file too"])
         fields = dict(fields)
         if _table_spec(table).id_prefix and not str(fields.get("id", "")).strip():
             hint = str(fields.get("name", "")) if table in ("dealers",) else ""
@@ -213,6 +235,11 @@ class Workspace:
 
     def update_row(self, table: str, row_id: str, changes: dict) -> dict[str, str]:
         _table_spec(table)
+        lock = self.pictures_lock() if table == "pictures" else contextlib.nullcontext()
+        with lock:
+            return self._update_row(table, row_id, changes)
+
+    def _update_row(self, table: str, row_id: str, changes: dict) -> dict[str, str]:
         rows = self.read_table(table)
         row_id = _row_key(table, row_id)
         for index, current in enumerate(rows):
@@ -220,6 +247,10 @@ class Workspace:
                 merged = {**current, **changes, "id": row_id}
                 dealers, vehicles = self._ref_ids()
                 rows[index] = schema.validate_row(table, merged, dealers, vehicles)
+                if table == "pictures" and any(
+                    rows[index][c] != current[c] for c in ("vehicle_id", "vin", "file", "saved_on")
+                ):
+                    raise ValidationError(["only a picture's view, source_url and credit can change"])
                 if table == "specs":
                     _require_one_fact(rows[:index] + rows[index + 1 :], rows[index])
                     # A note describes the value it was written for.
@@ -231,6 +262,14 @@ class Workspace:
 
     def delete_row(self, table: str, row_id: str) -> None:
         _table_spec(table)
+        if table == "pictures":
+            raise ValidationError(["remove a picture with `pictures remove`, which deletes its file too"])
+        # So that no picture of the model is added between the check for one and the delete.
+        lock = self.pictures_lock() if table == "vehicles" else contextlib.nullcontext()
+        with lock:
+            self._delete_row(table, row_id)
+
+    def _delete_row(self, table: str, row_id: str) -> None:
         rows = self.read_table(table)
         row_id = _row_key(table, row_id)
         kept = [r for r in rows if _row_key(table, r["id"]) != row_id]
@@ -241,7 +280,7 @@ class Workspace:
                 if any(r["dealer_id"] == row_id for r in self.read_table(dependent)):
                     raise ValidationError([f"dealer {row_id!r} still has {dependent}; delete those first"])
         if table == "vehicles":
-            for dependent in ("offers", "cars", "specs"):
+            for dependent in ("offers", "cars", "specs", "pictures"):
                 if any(r["vehicle_id"] == row_id for r in self.read_table(dependent)):
                     raise ValidationError([f"vehicle {row_id!r} still has {dependent}; delete those first"])
         self.write_table(table, kept)
@@ -340,14 +379,19 @@ class Workspace:
         return written, skipped
 
     def rename_car(self, old: str, new: str) -> str:
-        """Correct a mistyped VIN on the car, its specs and its offers together."""
+        """Correct a mistyped VIN on the car, its specs, offers and pictures together."""
         old_key, new_key = schema.car_id(old), schema.car_id(new)
         if not old_key or not new_key:
             raise ValidationError(["give the old and the new VIN"])
-        cars, specs, offers = (self.read_table(t) for t in ("cars", "specs", "offers"))
+        with self.pictures_lock():
+            return self._rename_car(old_key, new_key)
+
+    def _rename_car(self, old_key: str, new_key: str) -> str:
+        tables, columns = ("cars", "specs", "offers", "pictures"), ("id", "vin", "vin", "vin")
+        cars, specs, offers, pictures = (self.read_table(t) for t in tables)
         matches_by_table = [
             [r for r in rows if schema.car_id(r[column]) == old_key]
-            for rows, column in ((cars, "id"), (specs, "vin"), (offers, "vin"))
+            for rows, column in zip((cars, specs, offers, pictures), columns, strict=True)
         ]
         if not any(matches_by_table):
             raise ValidationError([f"no car has VIN {old_key}"])
@@ -360,6 +404,10 @@ class Workspace:
             clashes = sorted(new_names & {r["name"] for r in old_specs})
             if any(map(_has_saved_data, old_cars)) and any(map(_has_saved_data, new_cars)):
                 clashes.insert(0, "car notes")
+            old_pictures = len(matches_by_table[3])
+            new_pictures = sum(schema.car_id(r["vin"]) == new_key for r in pictures)
+            if old_pictures and new_pictures and old_pictures + new_pictures > schema.MAX_PICTURES:
+                clashes.append(f"pictures (more than {schema.MAX_PICTURES} together)")
             if clashes:
                 raise ValidationError(
                     [
@@ -370,11 +418,11 @@ class Workspace:
             if old_cars and new_cars:
                 blank = old_cars if not any(map(_has_saved_data, old_cars)) else new_cars
                 cars = [r for r in cars if r not in blank]
-        for matches, column in zip(matches_by_table, ("id", "vin", "vin"), strict=True):
+        for matches, column in zip(matches_by_table, columns, strict=True):
             for row in matches:
                 row[column] = new_key
         for table, rows, matches in zip(
-            ("cars", "specs", "offers"), (cars, specs, offers), matches_by_table, strict=True
+            tables, (cars, specs, offers, pictures), matches_by_table, strict=True
         ):
             if matches:
                 self.write_table(table, rows)

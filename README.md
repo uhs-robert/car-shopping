@@ -24,15 +24,16 @@ python -m carshop --workspace /tmp/demo dash
 
 Below, `carshop` stands for `python -m carshop` run from the repo root (or `bin/carshop`, if you put `bin/` on your PATH).
 
-The sample workspace is fictional, spec figures included: they are made up and say nothing about the real models. For a real purchase run `carshop init` with no `--sample`.
+The sample workspace is fictional, spec figures included: they are made up and say nothing about the real models. Its pictures are drawings. For a real purchase run `carshop init` with no `--sample`.
 
 ## Workspace and privacy
 
-The workspace is a folder, one per purchase. It is found from `--workspace`, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo, which is gitignored along with `.plans/` and `.logs/`. Never commit real offers.
+The workspace is a folder, one per purchase. It is found from `--workspace`, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo, which is gitignored along with `.plans/` and `.logs/`. Never commit real offers or pictures.
 
 - `config.toml`: buyer, preferences, rounds and due dates, vehicles with target and walk-away OTD. Comments are not preserved on save.
 - `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI.
 - `cars.csv`: one row per VIN with its lot, listing link, availability, favorite or ruled out, your pros, cons and test drive notes, and general notes. `specs.csv`: one fact per row about a car or a model, with its source and an optional note. Both appear on the first save; a workspace without them works as it is.
+- `pictures.csv` and `pictures/`: one row per picture of a car or a model, and the files, named by the tool. Both appear on the first add; a workspace without them works as it is.
 - `templates/round-1.md` to `round-4.md`: message templates; a workspace copy wins over `carshop/data/templates/`.
 
 ## CLI reference
@@ -48,8 +49,9 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 | `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`, `cars`, `specs`) with `key=value` fields; `set specs` is refused, use `specs set` |
 | `cars list`, `cars show <vin>`, `cars rename <old> <new>` | every car with a VIN; one car's facts and sources; correct a mistyped VIN on the car, its specs and its offers |
 | `specs names`, `specs set (--vin V \| --vehicle ID) --source S [--url U] [--note T] name=value...` | the specs that can be recorded; record facts, never over a stronger source |
+| `pictures add --vin V --view listing` or `--vehicle ID --view exterior\|interior`, with `--file PATH` and `--page URL` and/or `--credit C`, `pictures remove <id>`, `pictures list [--vin V \| --vehicle ID]` | keep pictures of a car or a model; see Pictures |
 | `dash [--port N]` | start the dashboard |
-| `export csv [--out PATH]` | every table to CSV in a folder or `.zip` |
+| `export csv [--out PATH]` | every table to CSV in a folder or `.zip`, without the picture files |
 | `brief <dealer id> [--json]` | the desk cheatsheet as text |
 | `drafts list [--round N] [--dealer ID] [--status S]` | email and phone-script drafts, with problems flagged |
 | `drafts new <dealer id> [--round N] [--reply-to ID]` | write the dealer's round draft from the template |
@@ -83,6 +85,22 @@ The dashboard's Cars section lists every VIN found on an offer, plus any car you
 - A sold car's written price stays the price to beat. The offers, overview, car page, `status`, `context` and the cheatsheet say so, and visit mode says it in the window that "Show" opens.
 
 Restart a running dashboard after upgrading: an older one drops the model notes when it saves a vehicle, the spec notes when it saves a spec, and every car's general notes when it saves a car.
+
+## Pictures
+
+`carshop pictures add` copies a picture you have saved into the workspace and records which car or model it shows, its view, the page it came from and who to credit. A car (`--vin`) takes only `listing` pictures and a model (`--vehicle`) only `exterior` or `interior`, so a maker's photo is not filed as the actual car's. Every picture needs `--page`, `--credit` or both. The dashboard does not show pictures yet.
+
+```
+carshop pictures add --vin <vin> --file ~/Downloads/photo.jpg --view listing --page <listing url> --credit "Dealer name"
+```
+
+- JPEG, PNG and WebP only, judged by what is in the file rather than its name; 5 MB each, and 8 per car or model.
+- Use `pictures remove <id>` to delete one. `delete pictures` and `add pictures` are refused, since they would leave the table and the folder disagreeing.
+- `cars rename` moves a car's pictures, and a model with pictures cannot be deleted.
+- An interrupted add or remove can leave an unused file in `pictures/`; it does no harm.
+- A backup needs the `pictures/` folder as well as the CSV export.
+
+Restart a running dashboard after upgrading here too: an older one leaves `pictures.csv` untouched, but its export omits the table and it will delete a model that still has pictures.
 
 ## Phone access
 

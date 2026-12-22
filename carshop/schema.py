@@ -29,6 +29,16 @@ INTEREST = ("favorite", "ruled_out")
 SPEC_SOURCES = ("brochure", "magazine", "listing", "dealer", "sticker", "owner")
 # The value of a model-wide fact that differs from car to car, so no car may inherit it.
 VARIES = "varies"
+# A maker's photo must never pass for the actual car, so a car and a model take different views.
+CAR_PICTURE_VIEWS = ("listing",)
+MODEL_PICTURE_VIEWS = ("exterior", "interior")
+PICTURE_VIEWS = MODEL_PICTURE_VIEWS + CAR_PICTURE_VIEWS
+PICTURE_TYPES = ("jpg", "png", "webp")
+MAX_PICTURE_BYTES = 5 * 1024 * 1024
+# Per car or per model.
+MAX_PICTURES = 8
+# Only the tool names picture files, so anything else in the table could point outside the folder.
+PICTURE_FILE_RE = re.compile(rf"p[1-9][0-9]*\.({'|'.join(PICTURE_TYPES)})")
 MAX_SPEC_TEXT = 200
 # The specs compared between cars, in the order shown. Adding one here needs no code change.
 SPECS: dict[str, dict] = {
@@ -216,6 +226,20 @@ TABLES: dict[str, Table] = {
                 _f("note"),
             ),
         ),
+        Table(
+            "pictures",
+            "p",
+            (
+                _f("id", required=True),
+                _f("vehicle_id", REF_VEHICLE),
+                _f("vin", VIN),
+                _f("view", CHOICE, PICTURE_VIEWS, required=True),
+                _f("file", required=True),
+                _f("source_url"),
+                _f("credit"),
+                _f("saved_on", DATE),
+            ),
+        ),
     )
 }
 
@@ -365,6 +389,8 @@ def validate_row(
             errors.append(f"{name} must start with http:// or https://")
     if table_name == "specs":
         _check_spec_fields(clean, errors)
+    if table_name == "pictures":
+        _check_picture_fields(clean, errors)
     if table_name == "offers" and clean["msrp_source"] == "":
         clean["msrp_source"] = "unknown"
     if table_name == "tasks" and clean["status"] == "":
@@ -388,6 +414,27 @@ def _check_offer_fields(clean: dict[str, str], errors: list[str]) -> None:
                 normalize_money(amount)
             except ValueError:
                 errors.append(f"{name} entry {item!r} needs a numeric amount after the colon")
+
+
+def _check_picture_fields(clean: dict[str, str], errors: list[str]) -> None:
+    view = clean["view"]
+    if bool(clean["vehicle_id"]) == bool(clean["vin"]):
+        errors.append("a picture is of one model (vehicle_id) or one car (vin): set exactly one")
+    elif view in PICTURE_VIEWS:
+        subject, allowed = (
+            ("a car (vin)", CAR_PICTURE_VIEWS)
+            if clean["vin"]
+            else ("a model (vehicle_id)", MODEL_PICTURE_VIEWS)
+        )
+        if view not in allowed:
+            errors.append(f"{subject} takes {' or '.join(allowed)} pictures, not {view}")
+    if clean["file"] and not PICTURE_FILE_RE.fullmatch(clean["file"]):
+        errors.append(f"file must be a name the tool made, like p1.jpg, got {clean['file']!r}")
+    clean["credit"] = " ".join(clean["credit"].split())
+    if len(clean["credit"]) > MAX_SPEC_TEXT:
+        errors.append(f"credit must be at most {MAX_SPEC_TEXT} characters")
+    if not (clean["source_url"] or clean["credit"]):
+        errors.append("a picture must show its source: give a page address or a credit")
 
 
 def _check_spec_fields(clean: dict[str, str], errors: list[str]) -> None:

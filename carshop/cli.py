@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from carshop import analysis, cars, draft, drafts, export, schema
+from carshop import analysis, cars, draft, drafts, export, pictures, schema
 from carshop.schema import TABLES, ValidationError
 from carshop.workspace import Workspace, WorkspaceError, resolve_workspace_path
 
@@ -228,6 +228,37 @@ def cmd_specs(args) -> int:
     return 0
 
 
+def cmd_pictures(args) -> int:
+    ws = _workspace(args)
+    if args.pictures_command == "add":
+        row = pictures.add_picture(
+            ws,
+            args.file,
+            args.view,
+            vin=args.vin or "",
+            vehicle_id=args.vehicle or "",
+            source_url=args.page or "",
+            credit=args.credit or "",
+        )
+        print(f"Added picture {row['id']} ({row['file']})")
+    elif args.pictures_command == "remove":
+        row, warning = pictures.remove_picture(ws, args.id)
+        print(f"Removed picture {row['id']}")
+        if warning:
+            print(f"WARNING: {warning}")
+    else:
+        rows = pictures.list_pictures(ws, vin=args.vin or "", vehicle_id=args.vehicle or "")
+        if args.json:
+            print(json.dumps(rows, indent=2))
+            return 0
+        for r in rows:
+            parts = [r["id"], r["vin"] or r["vehicle_id"], r["view"], r["file"], r["credit"], r["source_url"]]
+            print("  ".join(p for p in parts if p) + ("  FILE MISSING" if r["missing"] else ""))
+        if not rows:
+            print("(no pictures)")
+    return 0
+
+
 def cmd_add(args) -> int:
     row = _workspace(args).add_row(args.table, _parse_pairs(args.fields))
     print(f"Added {args.table} {row['id']}")
@@ -381,6 +412,25 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--note", help="shown under each value set here, e.g. the engine a test used")
     c.add_argument("fields", nargs="+", metavar="name=value")
     p.set_defaults(func=cmd_specs)
+
+    p = sub.add_parser("pictures", help="pictures of a car or a model, kept in the workspace")
+    ps = p.add_subparsers(dest="pictures_command", required=True)
+    c = ps.add_parser("add", help="copy a JPEG, PNG or WebP file into the workspace")
+    subject = c.add_mutually_exclusive_group(required=True)
+    subject.add_argument("--vin", help="a picture of this one car")
+    subject.add_argument("--vehicle", metavar="ID", help="a picture of the model")
+    c.add_argument("--file", required=True, help="the picture to copy")
+    c.add_argument("--view", required=True, choices=schema.PICTURE_VIEWS)
+    c.add_argument("--page", help="address of the page the picture came from")
+    c.add_argument("--credit", help="who the picture is from, e.g. the dealer or the maker")
+    c = ps.add_parser("remove", help="delete a picture and its file")
+    c.add_argument("id")
+    c = ps.add_parser("list", help="one line per picture")
+    subject = c.add_mutually_exclusive_group()
+    subject.add_argument("--vin")
+    subject.add_argument("--vehicle", metavar="ID")
+    c.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_pictures)
 
     p = sub.add_parser("drafts", help="email and phone-script drafts (files in the workspace)")
     ds = p.add_subparsers(dest="drafts_command", required=True)
