@@ -1,5 +1,5 @@
 {
-  "call_rules": "Never say how you will pay (cash, outside loan or dealer financing) until the out-the-door price is locked in writing. Ask for prices with and without any rebate that depends on financing with the dealer. Never name another dealer. Cite only a written number on the same model and trim, never one above a price they gave you, and say whether it needs financing through the dealer. Never tell a dealer that theirs is the lowest. Fill in every [bracket] before you use a line.",
+  "call_rules": "Never say how you will pay (cash, outside loan or dealer financing) until the out-the-door price is locked in writing. Ask for prices with and without any rebate that depends on financing with the dealer. Never name another dealer. Cite only a written number on the same model and trim, never one above a price they gave you, and say whether it needs financing through the dealer who quoted it. Never tell a dealer that theirs is the lowest. Fill in every [bracket] before you use a line.",
   "tactics": [
     {
       "name": "Payment steering",
@@ -199,8 +199,8 @@
       "name": "\"Show me the quote\"",
       "what_they_do": "They want to see the other quote, or its VIN, before they give a price, or they point to a price-match policy. Go in order: the numbers only, then a total marked 'subject to seeing the competing quote'. Only two dealers ever see a blacked-out copy: the one you choose, if its total carries that mark, and one that still refuses to give any total, a few days before final bids and for two written promises. Show the chosen dealer the copy at the desk, after your one push and just before you sign. Email it before the visit only for a long trip, or if they won't confirm the visit without it: they then know where they stand before you push. Giving only the numbers worked in one purchase. The rest is new and has been tried on only a few dealers.",
       "replies": [
-        "Email, first, the numbers only: I never say which dealer a quote came from. It's a written, itemized out-the-door price on a [vehicle], [with / without] financing through the dealer, and the total is [best written number]. What total can you put in writing for one of yours?",
-        "Phone, first, the numbers only: I never say which dealer a quote came from. The total is [best written number] on a [vehicle], [with / without] financing through the dealer. Can you email me yours?",
+        "Email, first, the numbers only: I never say which dealer a quote came from. It's a written, itemized out-the-door price on a [vehicle], [with / without] financing through the dealer who quoted it, and the total is [best written number]. What total can you put in writing for one of yours?",
+        "Phone, first, the numbers only: I never say which dealer a quote came from. The total is [best written number] on a [vehicle], [with / without] financing through the dealer who quoted it. Can you email me yours?",
         "Email, second, or \"My manager has to see it\", if they have given no total: Please send your itemized total marked 'subject to seeing the competing quote'. Then you aren't held to it if the quote doesn't check out. If yours is the total I choose, I'll show you a copy with the dealer's name covered before I sign.",
         "Phone, second, or \"My manager has to see it\", if they have given no total: Just mark your total 'subject to seeing the competing quote' and email it. If yours is the total I choose, I'll show you a copy with the dealer's name covered before I sign.",
         "Email, with the copy, to the dealer you chose, only if you show it before the visit: Here's the copy I promised. Please send me your total again without that note, and then we can set a time for me to come in.",
@@ -209,8 +209,8 @@
         "Email or phone, the dealer with the lowest price, also for \"We'll beat any price\": I'm not going to get into other quotes or where anyone stands. Right now I only need you to confirm yours.",
         "Email or phone, \"I need the VIN\": That would show which dealer it is, and I never say that. What total can you do on one of yours?",
         "Email, \"We'll beat any price\" or a price-match policy, if they have given no total and you have sent them a price to beat: Good to know you'll beat a written price. You already have the car and the total to beat, so please send me the itemized out-the-door total you'd sell at by [date], marked 'subject to seeing the competing quote'. If yours is the total I choose, I'll show you a copy with the dealer's name covered before I sign. If it doesn't check out, you're not held to your price.",
-        "Email, the same, if they already gave a higher total: Good to know. The total to beat is [best written number] out the door on a [vehicle], [with / without] financing through the dealer. If you can beat it, please send me your new itemized total by [date].",
-        "Phone, the same, when you hold a price below theirs: Good to know. It's [best written number] on a [vehicle], [with / without] financing through the dealer. What total can you email me by [date]?",
+        "Email, the same, if they already gave a higher total: Good to know. The total to beat is [best written number] out the door on a [vehicle], [with / without] financing through the dealer who quoted it. If you can beat it, please send me your new itemized total by [date].",
+        "Phone, the same, when you hold a price below theirs: Good to know. It's [best written number] on a [vehicle], [with / without] financing through that dealer. What total can you email me by [date]?",
         "Email or phone, the same, if they have given no total and you have no price to give them: Good to know. To compare it, I need your itemized out-the-door total for one VIN. Can you email it?"
       ]
     }
@@ -259,14 +259,14 @@
     {
       "round": 2,
       "title": "Round 2: counter with a lower written price",
-      "goal": "For a dealer whose price is above a written one you hold on the same model and trim. Get them to commit to emailing an itemized price that beats it. Say the number, the car and whether the price needs financing through the dealer, and nothing else about it.",
-      "opener_incoming": "Thanks for calling. I have a written out-the-door price of [best written number] on a [vehicle], [with / without] financing through the dealer. Can you beat it in writing?",
-      "opener_callback": "Hi, this is [your name]. I have a written out-the-door price of [best written number] on a [vehicle], [with / without] financing through the dealer. Can you beat it in writing?",
+      "goal": "For a dealer whose price is above a written one you hold on the same model and trim. Get them to commit to emailing an itemized price that beats it. Say the number, the car and whether the price needs financing through the dealer who quoted it, and nothing else about it.",
+      "opener_incoming": "Thanks for calling. I have a written out-the-door price of [best written number] on a [vehicle], [with / without] financing through the dealer who quoted it. Can you beat it in writing?",
+      "opener_callback": "Hi, this is [your name]. I have a written out-the-door price of [best written number] on a [vehicle], [with / without] financing through the dealer who quoted it. Can you beat it in writing?",
       "the_ask": "Please email an itemized out-the-door price on a specific VIN that beats [best written number].",
       "replies": [
         {
           "when": "\"Who gave you that number?\"",
-          "say": "I never say which dealer a quote came from. It's a written, itemized out-the-door price on a [vehicle], [with / without] financing through the dealer."
+          "say": "I never say which dealer a quote came from. It's a written, itemized out-the-door price on a [vehicle], [with / without] financing through the dealer who quoted it."
         },
         {
           "when": "\"Show me the quote.\" or \"My manager has to see it.\"",
@@ -274,7 +274,7 @@
         },
         {
           "when": "\"We'll beat any price.\"",
-          "say": "Good to know. It's [best written number] on a [vehicle], [with / without] financing through the dealer. What total can you email me by [date]?"
+          "say": "Good to know. It's [best written number] on a [vehicle], [with / without] financing through that dealer. What total can you email me by [date]?"
         },
         {
           "when": "\"I need the VIN.\"",

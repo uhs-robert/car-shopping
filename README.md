@@ -31,7 +31,7 @@ The sample workspace is fictional, spec figures included: they are made up and s
 The workspace is a folder, one per purchase. It is found from `--workspace`, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo, which is gitignored along with `.plans/` and `.logs/`. Never commit real offers or pictures.
 
 - `config.toml`: buyer, preferences, rounds and due dates, vehicles with target and walk-away OTD. Comments are not preserved on save.
-- `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI.
+- `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI. A message's optional `purpose` (`price_request`, `counter`, `confirm` or `other`) says what it was for; without it the tool guesses who has had a counter, and `next` names each guess.
 - `cars.csv`: one row per VIN with its lot, listing link, availability, favorite or ruled out, your pros, cons and test drive notes, and general notes. `specs.csv`: one fact per row about a car or a model, with its source and an optional note. Both appear on the first save; a workspace without them works as it is.
 - `pictures.csv` and `pictures/`: one row per picture of a car or a model, and the files, named by the tool. Both appear on the first add; a workspace without them works as it is.
 - `templates/round-1.md` to `round-4.md`, `round-2-confirm.md` (for a dealer nobody undercuts) and `web-form.md` (the short first message for a dealer's form): message templates; a workspace copy wins over `carshop/data/templates/`.
@@ -67,7 +67,7 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 
 `carshop dash` serves a plain HTML/JS dashboard on `127.0.0.1` (default port 8765): overview, offers, cars, dealers with their incentive checklist, trade-ins, next actions, messages, drafts and settings, all editable with the same validation as the CLI. From the repo, `just dash` (or `just dash <port>`) starts it on port 8790 and, unless `CARSHOP_ALLOWED_HOSTS` is already set, allows this machine's tailnet name; sharing it over the tailnet still needs `tailscale serve --bg 8790` (see [Phone access](#phone-access)). Two pages per dealer are for the visit itself:
 
-- **Visit mode** (`/visit/<dealer id>`) is the phone page for the desk. Five steps (arrive, check, drive, push, decide) each give one line to say and one main button, and "They said..." holds short answers. Every paperwork line starts unchecked, and it says OK TO SIGN only once each one is confirmed against the written quote. A price that was only spoken never replaces that quote, and a new price on paper replaces it only once you have copied its lines and they add up. Your target and walk-away appear only in the window that "Show" opens.
+- **Visit mode** (`/visit/<dealer id>`) is the phone page for the desk. Five steps (arrive, check, drive, push, decide) each give one line to say and one main button, and "They said..." holds short answers. Every paperwork line starts unchecked, and it says OK TO SIGN only once each one is confirmed against the written quote. A price that was only spoken never replaces that quote, and a new price on paper replaces it only once you have copied its lines and they add up. The push cites another dealer's price only when it is no higher than theirs. Otherwise, while their price is above your target or you have set none, it asks for your own number, which you fill in as you say it. Your target and walk-away appear only in the window that "Show" opens.
 - **Cheatsheet** (`/brief/<dealer id>`) prints the same steps and first answers on one US Letter page, with blanks for their numbers. Your limits are on the printed page only, below a fold line.
 
 ## Cars
@@ -84,7 +84,7 @@ The dashboard's Cars section lists every VIN found on an offer, plus any car you
 - Favorite and Rule out only organize the list. They never change which offer is best.
 - A sold car's written price stays the price to beat. The offers, overview, car page, `status`, `context` and the cheatsheet say so, and visit mode says it in the window that "Show" opens.
 
-Restart a running dashboard after upgrading: an older one drops the model notes when it saves a vehicle, the spec notes when it saves a spec, and every car's general notes when it saves a car.
+Restart a running dashboard after upgrading: an older one drops the model notes when it saves a vehicle, the spec notes when it saves a spec, every car's general notes when it saves a car, and the purpose of every message when it saves a message.
 
 ## Pictures
 
