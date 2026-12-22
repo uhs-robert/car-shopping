@@ -24,8 +24,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_WORKSPACE = REPO_ROOT / "examples" / "workspace"
 DEFAULT_TEMPLATES = Path(__file__).resolve().parent / "data" / "templates"
 CONFIRM_TEMPLATE = "round-2-confirm"
+ITEMIZE_TEMPLATE = "round-2-itemize"
 WEB_FORM_TEMPLATE = "web-form"
-EXTRA_TEMPLATES = (CONFIRM_TEMPLATE, WEB_FORM_TEMPLATE)
+EXTRA_TEMPLATES = (CONFIRM_TEMPLATE, ITEMIZE_TEMPLATE, WEB_FORM_TEMPLATE)
 ENV_VAR = "CARSHOP_WORKSPACE"
 
 

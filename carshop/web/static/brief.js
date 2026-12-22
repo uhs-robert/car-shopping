@@ -10,18 +10,20 @@ function esc(v) {
 
 const BLANK_LINES = 8;
 const EXTRA_ROWS = 2;
+// The height it takes: its own row in the table and a line under their quote.
+const LOWER_TOTAL_ROWS = 2;
 
 function table_html(sheet) {
   const row = (label, quoted, cls = "") => `<tr class="${cls}"><td>${esc(label)}</td><td>${esc(quoted)}</td><td></td></tr>`;
   const lines = sheet.lines
     ? [...sheet.lines.map((l) => row(l.label, l.amount)), ...Array(EXTRA_ROWS).fill(row("Added:", "$0"))]
     : Array(BLANK_LINES).fill(row("", ""));
-  return `<table><thead><tr><th>Line</th><th>Quote</th><th>Theirs</th></tr></thead><tbody>${lines.join("")}${row("Total", sheet.total, "total")}</tbody></table>`;
+  return `<table><thead><tr><th>Line</th><th>Quote</th><th>Theirs</th></tr></thead><tbody>${lines.join("")}${row("Total", sheet.total, "total")}${sheet.lower_total ? row("Lower total", sheet.lower_total, "total") : ""}</tbody></table>`;
 }
 
 /* Long quotes get tighter rows so the sheet stays one page. */
 function density(sheet) {
-  const rows = sheet.lines ? sheet.lines.length + EXTRA_ROWS : BLANK_LINES;
+  const rows = (sheet.lines ? sheet.lines.length + EXTRA_ROWS : BLANK_LINES) + (sheet.lower_total ? LOWER_TOTAL_ROWS : 0);
   return rows > 13 ? "packed" : rows > 8 ? "tight" : "";
 }
 
@@ -33,7 +35,7 @@ function render(sheet) {
   root.innerHTML = `<div class="page ${density(sheet)}">
     <div class="head"><span class="who"><b>${esc(sheet.dealer)}</b> &nbsp; ${esc(car)}</span><span class="leave">Leave by <span class="blank"></span></span></div>
     <div class="nums">
-      <div><small>Their quote</small><b>${esc(sheet.quote)}</b></div>
+      <div><small>Their quote</small><b>${esc(sheet.quote)}</b>${sheet.lower_total ? `<small>Lower total: <strong>${esc(sheet.lower_total)}</strong></small>` : ""}</div>
       <div><small>Price to beat</small><b>${esc(sheet.beat)}</b></div>
       <div><small>Their new price &nbsp; <span class="sq"></span>on paper</small><b>$</b></div>
     </div>
@@ -50,7 +52,7 @@ function render(sheet) {
     </div>
     <div class="fold">
       <span class="on_screen">My limits are on the printed page only.</span>
-      <span>Fold back at the desk. My limits.<br>${esc(sheet.limits.note)}${sheet.limits.sold_note ? `<br>${esc(sheet.limits.sold_note)}` : ""}</span>
+      <span>Fold back at the desk. My limits.<br>${esc(sheet.limits.note)}${sheet.limits.expired_note ? `<br>${esc(sheet.limits.expired_note)}` : ""}${sheet.limits.sold_note ? `<br>${esc(sheet.limits.sold_note)}` : ""}</span>
       <span>Target <b>${esc(sheet.limits.target)}</b></span><span>Leave above <b>${esc(sheet.limits.walk_away)}</b></span>${sheet.limits.beat ? `<span>Price to beat <b>${esc(sheet.limits.beat)}</b></span>` : ""}
     </div>
   </div>`;

@@ -139,7 +139,7 @@ def cmd_context(args) -> int:
             f" financing={o['financing'] or 'not said'} vin={o['vin'] or 'none'}"
         )
     for price in result["cite"]:
-        condition = analysis.FINANCING_PHRASES[price["financing"]]
+        condition = analysis.FINANCING_PHRASES.get(price["financing"], "financing condition not said")
         print(f"CITE: {_money(price['otd'])} on a {price['description']}, {condition}")
     if not result["cite"]:
         print("CITE: nothing")

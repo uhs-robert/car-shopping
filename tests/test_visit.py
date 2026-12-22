@@ -217,6 +217,67 @@ class TotalOnlyTests(unittest.TestCase):
             self.assertEqual((result["code"], result["word"]), ("no_quote", "GET IT IN WRITING"))
 
 
+class LowerTotalTests(unittest.TestCase):
+    """The dealer itemized $31,890 and then wrote $31,500: the lines check the fees, the total the price."""
+
+    def judge(self, paperwork, **kw):
+        kw = {"target": 40000, "beat": None, "pushed": True, "own_total": 31500.0, **kw}
+        return judge(paperwork, **kw)
+
+    def test_lines_that_match_do_not_allow_a_price_above_the_total(self):
+        result = self.judge(same())
+        self.assertEqual((result["code"], result["word"]), ("over_own_total", "DON'T SIGN"))
+        self.assertIn("$31,500", result["line"])
+        self.assertTrue(result["unsettled"])
+        self.assertEqual(self.judge(same()[:-1])["code"], "unchecked")
+        self.assertEqual(self.judge(same(), refused=True)["code"], "wont_fix")
+
+    def test_the_total_or_less_can_be_signed(self):
+        for price in (29530, 29000):
+            self.assertEqual(self.judge(same(**{"Sale price": price}))["code"], "sign")
+        self.assertEqual(self.judge(same(**{"Sale price": 29531}))["code"], "over_own_total")
+
+    def test_an_added_fee_is_still_named_first(self):
+        result = self.judge([extra("Dealer prep", 599), *same(**{"Sale price": 28000})])
+        self.assertEqual((result["code"], result["why"]), ("mismatch", "They added $599."))
+
+    def test_a_new_or_spoken_price_above_the_total_is_not_taken(self):
+        result = self.judge(same(), new_total=31890, every_line=True)
+        self.assertEqual((result["code"], result["adopted"]), ("over_own_total", None))
+        result = self.judge(same(), spoken=31600)
+        self.assertEqual(result["code"], "over_own_total")
+        self.assertNotIn("31,600", result["line"])
+        self.assertEqual(self.judge(same(), spoken=31400)["code"], "spoken")
+
+    def test_a_quote_with_no_lines_is_checked_against_the_total(self):
+        lower = [{**line, "extra": True} for line in same(**{"Sale price": 29530})]
+        result = self.judge(lower, offer=TOTAL_ONLY, every_line=True)
+        self.assertEqual((result["code"], result["total"]), ("sign", 31500))
+        result = self.judge(same(), offer=TOTAL_ONLY, every_line=True)
+        self.assertEqual(result["code"], "over_total")
+
+    def test_a_rival_price_above_the_total_stays_off_the_screen(self):
+        for paperwork in ([], same()):
+            result = self.judge(paperwork, beat=31700, beat_limit=31500, pushed=False)
+            self.assertIsNone(result["beat_on_screen"])
+            self.assertEqual(result["push_line"], WORDS["push_no_rival"])
+
+    def test_the_server_finds_the_total_and_saves_no_price_above_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(Path(tmp) / "ws")
+            ws.init(sample=True)
+            sheet = [{"category": "price", "label": "Sale price", "amount": 31990, "extra": True}]
+            for offer_id, new_total in (("o6", None), ("o8", None), ("o9", 31990), ("o6", 31701)):
+                with self.subTest(offer_id=offer_id, new_total=new_total):
+                    sheet[0]["amount"] = new_total or 31990
+                    request = {"offer_id": offer_id, "paperwork": sheet, "every_line": True}
+                    request |= {"pushed": True, "new_total": new_total}
+                    result = analysis.visit_decision(ws, "fairview-hyundai", request, WORDS)
+                    self.assertIn(result["code"], ("over_total", "over_own_total"))
+                    self.assertNotIn("new_offer", result)
+                    self.assertEqual(result["limits"]["own_total"], 31700)
+
+
 class NewSheetTests(unittest.TestCase):
     """A new price on paper, judged through the server the way the phone drives it."""
 

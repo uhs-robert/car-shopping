@@ -458,6 +458,8 @@
     "push_no_rival": "If you can do $______ in total, I'll sign today. If not, the price on paper stands.",
     "every_line": "Please show me every line, with its price.",
     "over_total": "This is more than your quote. Please fix it.",
+    "over_own_total": "You wrote me a total of {total}. Please match it.",
+    "wont_match_own_total": "Before I go, please email me the buyer's order at {total}.",
     "over_new_total": "These lines add up to more than your price. Please fix it.",
     "added_one": "{label} wasn't in your quote. Please take it off.",
     "mismatch": "This doesn't match your quote. Please fix these lines.",
