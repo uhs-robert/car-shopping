@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -325,6 +326,7 @@ class PictureRouteTests(ApiTestCase):
             "Cross-Origin-Resource-Policy": "same-origin",
             "Content-Security-Policy": "default-src 'none'",
             "Cache-Control": "no-cache",
+            "ETag": f'"{hashlib.sha256(body).hexdigest()}"',
         }
         self.assertEqual({name: response.headers[name] for name in expected}, expected)
 
@@ -333,6 +335,27 @@ class PictureRouteTests(ApiTestCase):
             self.file.write_bytes(data)
             response, body = self.request("/pictures/p1")
             self.assertEqual((response.headers["Content-Type"], body), (kind, data))
+
+    def test_a_browser_holding_the_current_bytes_gets_an_empty_304(self):
+        first, body = self.request("/pictures/p1")
+        etag = first.headers["ETag"]
+        for held in (etag, f"W/{etag}", f'"other", {etag}', "*"):
+            with self.subTest(held):
+                response, sent = self.request("/pictures/p1", headers={"If-None-Match": held})
+                self.assertEqual((response.status, sent), (304, b""))
+                for name in ("ETag", "Cache-Control", "X-Content-Type-Options", "Content-Security-Policy"):
+                    self.assertEqual(response.headers[name], first.headers[name], name)
+        response, sent = self.request("/pictures/p1", headers={"If-None-Match": '"other", W/"older"'})
+        self.assertEqual((response.status, sent), (200, body))
+
+    def test_changed_or_refused_bytes_are_never_a_304(self):
+        held = {"If-None-Match": self.request("/pictures/p1")[0].headers["ETag"]}
+        self.file.write_bytes(JPEG)
+        response, sent = self.request("/pictures/p1", headers=held)
+        self.assertEqual((response.status, sent), (200, JPEG))
+        self.file.write_bytes(b"<html>")
+        for tag in (held["If-None-Match"], f'"{hashlib.sha256(b"<html>").hexdigest()}"', "*"):
+            self.assertEqual(self.request("/pictures/p1", headers={"If-None-Match": tag})[0].status, 404, tag)
 
     def test_a_file_that_is_not_a_usable_picture_is_refused(self):
         too_big = JPEG + bytes(schema.MAX_PICTURE_BYTES)

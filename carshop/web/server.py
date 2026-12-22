@@ -8,9 +8,11 @@ DNS rebinding) and writes must be application/json from the server's own origin 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import os
+import re
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -36,7 +38,7 @@ PICTURE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Content-Security-Policy": "default-src 'none'",
-    # There is no validator, so every view fetches again and cannot show what a row used to name.
+    # The browser asks every time, since the same address can later name other bytes.
     "Cache-Control": "no-cache",
 }
 
@@ -181,7 +183,19 @@ def _picture(ws: Workspace, picture_id: str) -> Response:
     if picture is None:
         return _error(404, "not found")
     data, extension = picture
-    return Response(200, data, PICTURE_CONTENT_TYPES[extension], dict(PICTURE_HEADERS))
+    etag = f'"{hashlib.sha256(data).hexdigest()}"'
+    return Response(200, data, PICTURE_CONTENT_TYPES[extension], {**PICTURE_HEADERS, "ETag": etag})
+
+
+def _revalidate(response: Response, if_none_match: str) -> Response:
+    """A bodyless 304 when the browser already holds what is about to be sent."""
+    etag = response.headers.get("ETag")
+    if response.status != 200 or etag is None:
+        return response
+    # Taking only the quoted part drops any W/, which gives the weak comparison this header uses.
+    if if_none_match.strip() != "*" and etag not in re.findall(r'"[^"]*"', if_none_match):
+        return response
+    return Response(304, headers=response.headers)
 
 
 def _route_api(ws: Workspace, method: str, parts: list[str], query: dict, body) -> Response:
@@ -346,9 +360,12 @@ def make_handler(ws: Workspace):
             else:
                 data = self.rfile.read(length) if length else b""
                 response = dispatch(ws, self.command, self.path, data, self.headers.get("Content-Type", ""))
+            if self.command == "GET":
+                response = _revalidate(response, ",".join(self.headers.get_all("If-None-Match", [])))
             self.send_response(response.status)
-            self.send_header("Content-Type", response.content_type)
-            self.send_header("Content-Length", str(len(response.body)))
+            if response.status != 304:
+                self.send_header("Content-Type", response.content_type)
+                self.send_header("Content-Length", str(len(response.body)))
             for name, value in response.headers.items():
                 self.send_header(name, value)
             self.end_headers()
