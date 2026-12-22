@@ -49,10 +49,12 @@ def with_cars(ws: Workspace, state: dict) -> dict:
         for vin in vins
     ]
     offers_by_id = {o["id"]: o for o in state["offers"]}
+    # Sorted before the models take their car ids, so a model's page lists them in the same order.
+    all_cars.sort(key=lambda c: _price_order(offers_by_id, c))
     return {
         **state,
         "spec_list": list(schema.SPECS.values()),
-        "cars": sorted(all_cars, key=lambda c: _price_order(offers_by_id, c)),
+        "cars": all_cars,
         "models": [
             {
                 **_model(v["id"], state, all_cars, model_facts.get(v["id"], {})),

@@ -86,9 +86,11 @@ class ListingTests(CarTestCase):
         self.offer(vin=advertised, otd="", otd_kind="advertised", advertised_price="20000")
         self.ws.save_car(unpriced, {"interest": "favorite"})
         # A quote nobody can cite still sorts by its number, and cars with no number come last.
-        self.assertEqual(
-            [c["id"] for c in state_of(self.ws)["cars"]], [spoken, written, advertised, unpriced]
-        )
+        state = state_of(self.ws)
+        by_price = [spoken, written, advertised, unpriced]
+        self.assertEqual([c["id"] for c in state["cars"]], by_price)
+        suv = next(m for m in state["models"] if m["id"] == "suv")
+        self.assertEqual(suv["car_ids"], by_price[:3])
 
     def test_unrecorded_facts_stay_unknown(self):
         self.offer()
