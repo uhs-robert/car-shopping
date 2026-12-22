@@ -14,6 +14,7 @@ const MULTILINE = new Set(["notes", "summary", "contacts", "drive_notes"]);
 const ONE_PER_LINE = new Set(["pros", "cons"]);
 // Pages reached from the Cars section, which stays highlighted on them.
 const UNDER_CARS = new Set(["models", "compare"]);
+const PURPOSE_LABELS = { price_request: "asked for a price", counter: "counter", confirm: "asked to confirm their quote", other: "something else" };
 const SOLD_WARNING = "The car behind this price is marked sold, so there may be no car to buy at it.";
 
 let state = null;
@@ -195,6 +196,7 @@ const views = {
 
   actions() {
     return `<h1>Next actions</h1>${actions_table(state.actions)}
+    ${state.guessed_counters.map((g) => `<p class="muted">${esc(dealer_name(g.dealer_id))} counts as countered by a guess from message ${esc(g.message_id)}. Set its purpose on the Messages page to be sure.</p>`).join("")}
     ${waiting_html()}
     <h2>Tasks</h2><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="tasks">Add task</button></div>
     ${table_html(["Task", "Dealer", "Due", "Round", "Status", ""], state.tasks.map((k) => [k.title, dealer_name(k.dealer_id), k.due, k.round, raw(`<span class="tag ${k.status === "done" ? "good" : ""}">${esc(k.status)}</span>`), raw(row_buttons("tasks", k.id))]))}`;
@@ -203,7 +205,7 @@ const views = {
   messages() {
     const sorted = [...state.messages].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     return `<h1>Messages</h1><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="messages">Add message</button></div>
-    ${table_html(["Date", "Dealer", "Dir", "Channel", "Round", "Subject", "Summary", ""], sorted.map((m) => [m.date, dealer_name(m.dealer_id), m.direction, m.channel, m.round, m.subject, m.summary, raw(row_buttons("messages", m.id))]))}`;
+    ${table_html(["Date", "Dealer", "Dir", "Channel", "Round", "Purpose", "Subject", "Summary", ""], sorted.map((m) => [m.date, dealer_name(m.dealer_id), m.direction, m.channel, m.round, PURPOSE_LABELS[m.purpose] || m.purpose, m.subject, m.summary, raw(row_buttons("messages", m.id))]))}`;
   },
 
   drafts() {
@@ -307,7 +309,7 @@ function field_input(col, value) {
   const name = esc(col.name);
   let control;
   if (col.kind === "choice") {
-    control = `<select name="${name}"><option value=""></option>${col.choices.map((ch) => `<option value="${esc(ch)}" ${ch === value ? "selected" : ""}>${esc(ch)}</option>`).join("")}</select>`;
+    control = `<select name="${name}"><option value=""></option>${col.choices.map((ch) => `<option value="${esc(ch)}" ${ch === value ? "selected" : ""}>${esc((col.name === "purpose" && PURPOSE_LABELS[ch]) || ch)}</option>`).join("")}</select>`;
   } else if (col.kind === "yesno") {
     control = `<select name="${name}"><option value=""></option><option value="yes" ${value === "yes" ? "selected" : ""}>yes</option><option value="no" ${value === "no" ? "selected" : ""}>no</option></select>`;
   } else if (col.kind === "ref_dealer") {

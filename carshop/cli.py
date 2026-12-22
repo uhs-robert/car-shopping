@@ -103,6 +103,11 @@ def cmd_next(args) -> int:
     for a in state["actions"]:
         who = dealers.get(a["dealer_id"], a["dealer_id"] or "-")
         print(f"[round {a['round']}] {who}: {a['text']}")
+    for guess in state["guessed_counters"]:
+        print(
+            f"{dealers[guess['dealer_id']]} counts as countered by a guess from message {guess['message_id']}; "
+            "set its purpose to be sure."
+        )
     _print_waiting(state)
     return 0
 
@@ -129,7 +134,8 @@ def cmd_context(args) -> int:
     for w in result["warnings"]:
         print(f"WARNING: {w}")
     for m in result["messages"]:
-        print(f"MESSAGE {m['date']} {m['direction']} {m['channel']}: {m['subject'] or m['summary']}")
+        purpose = f" ({m['purpose']})" if m["purpose"] else ""
+        print(f"MESSAGE {m['date']} {m['direction']} {m['channel']}{purpose}: {m['subject'] or m['summary']}")
     print("\n--- DRAFT ---")
     print(result["draft"])
     if result["web_form"]:
