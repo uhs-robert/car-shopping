@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from carshop.schema import INCENTIVES, car_id, split_list
 from carshop.workspace import Workspace
@@ -767,6 +767,37 @@ def _itemize_text(total: dict) -> str:
     return f"{text} Log it with purpose=price_request."
 
 
+def _dollars(amount: float) -> str:
+    return f"${amount:,.2f}".removesuffix(".00")
+
+
+def _day(iso: str) -> str:
+    """'Dec 7', as the dashboard writes a date."""
+    day = date.fromisoformat(iso)
+    return f"{day:%b} {day.day}"
+
+
+def car_labels(vehicles: dict[str, dict]) -> dict[str, dict[str, str]]:
+    """{vehicle id: {short: model, long: make and model}}, the full name where two would read the same."""
+    labels = {vid: {} for vid in vehicles}
+    for size, columns in (("short", ("model",)), ("long", ("make", "model"))):
+        plain = {vid: " ".join(str(v[k]) for k in columns if v.get(k)) for vid, v in vehicles.items()}
+        for vid, name in plain.items():
+            unique = name and list(plain.values()).count(name) == 1
+            labels[vid][size] = name if unique else vehicle_name(vehicles[vid])
+    return labels
+
+
+def _counter_step(cite: list[dict], on_car: str) -> str:
+    prices = [
+        _dollars(o["otd_number"])
+        + (" with their financing" if o["financing"] == "with" else "")
+        + (" (that car is marked sold)" if o.get("car_sold") else "")
+        for o in cite
+    ]
+    return f"ask them to beat {', or '.join(prices)}{on_car}."
+
+
 def _cited(offer: dict) -> str:
     return f"${offer['otd_number']:,.2f} {FINANCING_PHRASES[offer['financing']]}{_sold_suffix(offer)}"
 
@@ -776,7 +807,8 @@ def derive_actions(
 ) -> list[dict]:
     """Next actions per dealer for the current round, then open tasks.
 
-    Each action: dealer_id, round, kind, text. Kinds: first_contact, follow_up, set_vehicle,
+    Each action: dealer_id, round, kind, text (the full instruction), step (the same in one short line,
+    naming a price only where text does) and vehicle_id ("" when it is not about one car). Kinds: first_contact, follow_up, set_vehicle,
     ask_itemized, confirm_financing, confirm_quote, counter, final_bid, buyers_order, task.
 
     A dealer on hold gets no message to write until the hold ends.
@@ -792,6 +824,7 @@ def derive_actions(
     best_dealer = best["dealer_id"] if best else None
     waiting = who_owes(rows["dealers"], messages, today)
     close_date = _close_date(config, current, today)
+    labels = car_labels(vehicles)
     for dealer in _active_dealers(rows["dealers"]):
         did = dealer["id"]
         mine = [m for m in messages if m["dealer_id"] == did]
@@ -827,16 +860,39 @@ def derive_actions(
             )
         )
         asked: set[str] = set()
+        # A short step names its car only when the dealer has quoted more than one.
+        several = len({o["vehicle_id"] for o in offers if o["vehicle_id"]}) > 1
 
-        def add(kind: str, text: str, round_number: int = current, did=did, held=held) -> None:
+        def on_car(vehicle_id: str, several=several) -> str:
+            return f" on the {labels[vehicle_id]['short']}" if several and vehicle_id in labels else ""
+
+        def add(
+            kind: str,
+            step: str,
+            text: str,
+            round_number: int = current,
+            vehicle_id: str = "",
+            did=did,
+            held=held,
+        ) -> None:
             # Naming the vehicle of an offer is bookkeeping, so it is not held back.
             if held and kind != "set_vehicle":
                 return
-            actions.append({"dealer_id": did, "round": round_number, "kind": kind, "text": text})
+            actions.append(
+                {
+                    "dealer_id": did,
+                    "round": round_number,
+                    "kind": kind,
+                    "text": text,
+                    "step": step,
+                    "vehicle_id": vehicle_id,
+                }
+            )
 
         for offer in unplaced:
             add(
                 "set_vehicle",
+                "Set which car their quote is for.",
                 f"Offer {offer['id']} does not say which vehicle it is for, so it is never compared or cited. "
                 f"Set it with `carshop set offers {offer['id']} vehicle_id=...`.",
             )
@@ -863,23 +919,31 @@ def derive_actions(
                     )
                 add(
                     "ask_itemized",
+                    f"Ask for every line of their {_dollars(total['otd_number'])} total{on_car(vehicle_id)}."
+                    if named
+                    else f"Ask for their latest total{on_car(vehicle_id)}, itemized.",
                     f"A newer, higher total on the {car} means their itemized price is no longer cited. "
                     + (
                         _itemize_text(total)
                         if named
                         else f"Ask for their latest total{_total_details(total)} itemized."
                     ),
+                    vehicle_id=vehicle_id,
                 )
 
-        def ask_for_totals(vehicle_id: str, totals: list[dict], did=did, asked=asked, add=add) -> None:
+        def ask_for_totals(
+            vehicle_id: str, totals: list[dict], did=did, asked=asked, add=add, on_car=on_car
+        ) -> None:
             car = vehicle_name(vehicles.get(vehicle_id))
             for total in totals:
                 if total["id"] not in asked:
                     asked.add(total["id"])
-                    on_car = f" on the {car}" if car else ""
+                    about = f" on the {car}" if car else ""
                     add(
                         "ask_itemized",
-                        f"They wrote a total{on_car} with no breakdown. {_itemize_text(total)}",
+                        f"Ask for every line of their {_dollars(total['otd_number'])} total{on_car(vehicle_id)}.",
+                        f"They wrote a total{about} with no breakdown. {_itemize_text(total)}",
+                        vehicle_id=vehicle_id,
                     )
 
         for step in steps:
@@ -904,63 +968,104 @@ def derive_actions(
                 if len(steps) > 1:
                     text += " They quoted more than one car, so name this one in the message you log."
                 text += " Log it with purpose=counter."
-                add("counter", text, 2)
+                lead = "Counter missed in round 2" if missed else "Counter"
+                short = f"{lead}: {_counter_step(step['cite'], on_car(step['vehicle_id']))}"
+                add("counter", short, text, 2, step["vehicle_id"])
             elif question and may_write:
-                add("confirm_financing", f"{question[0].upper()}{question[1:]} {LOG_AS_CONFIRM}")
+                add(
+                    "confirm_financing",
+                    f"Ask whether their {_dollars(unconfirmed['otd_number'])}{on_car(step['vehicle_id'])} "
+                    "depends on financing.",
+                    f"{question[0].upper()}{question[1:]} {LOG_AS_CONFIRM}",
+                    vehicle_id=step["vehicle_id"],
+                )
             elif step["kind"] == "confirm_quote" and current == 2 and not step["done"] and may_write:
+                whose = (
+                    f"their {labels[step['vehicle_id']]['short']}" if on_car(step["vehicle_id"]) else "that"
+                )
                 add(
                     "confirm_quote",
+                    f"Ask them to confirm {whose} quote.",
                     f"Confirm their quote on the {car}: the VIN, the full total, no add-ons and any financing "
                     "condition. Say when you will write again, and cite no other price. " + LOG_AS_CONFIRM,
+                    vehicle_id=step["vehicle_id"],
                 )
             elif step["kind"] == "ask_itemized" and current == 2 and may_write:
                 if step["own"]:
                     ask_for_totals(step["vehicle_id"], step["itemize"])
                 elif step["vehicle_id"] not in {vehicle_id for vehicle_id, _ in raised}:
-                    add("ask_itemized", f"Ask for the itemized total on the {car} again, without add-ons.")
+                    add(
+                        "ask_itemized",
+                        f"Ask for the itemized total{on_car(step['vehicle_id'])} again, without add-ons.",
+                        f"Ask for the itemized total on the {car} again, without add-ons.",
+                        vehicle_id=step["vehicle_id"],
+                    )
 
         if current == 1:
             has_quote = any(o["citable"] != CITABLE_NONE for o in offers) or unplaced
             has_quote = has_quote or any(step["unconfirmed"] for step in steps)
             if not mine and not offers:
-                add("first_contact", f"Send the round 1 request via {dealer['contact_method'] or 'email'}.")
+                how = {"phone": " by phone", "form": " through their web form"}.get(
+                    dealer["contact_method"], ""
+                )
+                add(
+                    "first_contact",
+                    f"Send your first price request{how}.",
+                    f"Send the round 1 request via {dealer['contact_method'] or 'email'}.",
+                )
             elif (in_now or offers) and not has_quote and may_write and not raised:
-                add("ask_itemized", "Ask for a written itemized OTD or buyer's order and every incentive.")
+                add(
+                    "ask_itemized",
+                    "Ask for a written, itemized price.",
+                    "Ask for a written itemized OTD or buyer's order and every incentive.",
+                )
         elif current == 2 and not steps and not unplaced and may_write:
             for vehicle_id in cars_with_totals(analyzed, did):
                 ask_for_totals(vehicle_id, price_step(analyzed, did, vehicle_id)["itemize"])
             if not any(is_written_total(o) for o in offers):
                 add(
                     "ask_itemized",
+                    "Ask for a written, itemized price."
+                    if mine or offers
+                    else "Send your first price request.",
                     "No itemized price from them yet, so there is nothing to counter. "
                     "Ask for a written itemized OTD or buyer's order.",
                 )
         elif current == 3 and not out_now:
             add(
                 "final_bid",
+                "Ask for their best written price by a firm date.",
                 "Ask for their best written price by a firm deadline. The totals decide which dealer to visit.",
             )
         elif current == 4 and best_dealer == did and not in_now:
             add(
                 "buyers_order",
+                "Visit with the best written number."
+                + (" That car is marked sold." if best.get("car_sold") else ""),
                 "Visit with the best written number; after the visit, get their in-store number as a buyer's order by email."
                 + _sold_suffix(best),
+                vehicle_id=best["vehicle_id"],
             )
         nothing_listed = len(actions) == listed_before
         if reminder_due and nothing_listed and current < 4:
             add(
                 "follow_up",
+                "Send one follow-up.",
                 f"No reply{f' since {since}' if since else ' yet'} and {close_date}; send one follow-up.",
             )
     for task in rows["tasks"]:
         if task["status"] != "done":
             due = f" (due {task['due']})" if task["due"] else ""
+            when = f", due {_day(task['due'])}" if task["due"] else ""
             actions.append(
                 {
                     "dealer_id": task["dealer_id"],
                     "round": int(task["round"]) if task["round"] else current,
                     "kind": "task",
                     "text": task["title"] + due,
+                    "step": f"Your task: {task['title'].rstrip('.')}{when}.",
+                    "vehicle_id": "",
+                    "due": task["due"],
                 }
             )
     return actions
@@ -990,7 +1095,7 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
     car_sold, superseded, outdated_by and expired), board (see offer_board), holds, trade_offers, messages, tasks,
     best {overall, overall_citable, by_vehicle; all three are citable offers only}, trade {best, net_cost_best_offer},
     round {current, due, complete, overdue, awaiting_dealers}, waiting (see who_owes),
-    guessed_counters, actions, incentive_names.
+    guessed_counters, actions, incentive_names, overview (see overview).
     """
     now = _today(today)
     config = ws.read_config()
@@ -1022,7 +1127,7 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
     due = config["rounds"].get(f"due_{current}", "")
     visited = (best_citable["dealer_id"] if best_citable else "") if current == 4 else None
     progress = round_progress(rows, current, due, now, only_dealer=visited)
-    return {
+    state = {
         "today": now.isoformat(),
         "config": {k: v for k, v in config.items() if k != "vehicles"},
         "vehicles": list(vehicles.values()),
@@ -1052,6 +1157,8 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
         "actions": derive_actions(rows, config, analyzed, now, vehicles),
         "incentive_names": list(INCENTIVES),
     }
+    state["overview"] = overview(state, now)
+    return state
 
 
 # --- the offers page ---------------------------------------------------------
@@ -1136,6 +1243,7 @@ def _board_line(quotes: list[dict], vehicle: dict | None, preferences: dict) -> 
     target = to_number((vehicle or {}).get("target_otd"))
     return {
         "cells": {"with": cells["with"], "without": cells["without"], "unconfirmed": cells[""]},
+        "id": lowest[1]["id"] if lowest else None,
         "price": price,
         "firm": bool(firm),
         "solid": [
@@ -1165,6 +1273,13 @@ def _lowest_first(price: float | None) -> tuple[bool, float]:
     return price is None, price or 0
 
 
+def _vehicle_order(vehicle_id: str, vehicles: dict[str, dict]) -> tuple:
+    """By rank, then as configured, with offers naming no vehicle last."""
+    rank = to_number(vehicles.get(vehicle_id, {}).get("rank"))
+    config_position = list(vehicles).index(vehicle_id) if vehicle_id in vehicles else len(vehicles)
+    return not vehicle_id, rank is None, rank or 0, config_position, vehicle_id
+
+
 def offer_board(
     analyzed: list[dict],
     dealers: list[dict],
@@ -1183,13 +1298,8 @@ def offer_board(
     # An outdated itemized quote stays beside what took its place; any other replaced one is history.
     shown = [o for o in analyzed if o["otd_number"] is not None and (not o["superseded"] or o["outdated_by"])]
 
-    def vehicle_order(vehicle_id: str) -> tuple:
-        rank = to_number(vehicles.get(vehicle_id, {}).get("rank"))
-        config_position = list(vehicles).index(vehicle_id) if vehicle_id in vehicles else len(vehicles)
-        return not vehicle_id, rank is None, rank or 0, config_position, vehicle_id
-
     tables = []
-    for vehicle_id in sorted({o["vehicle_id"] for o in shown}, key=vehicle_order):
+    for vehicle_id in sorted({o["vehicle_id"] for o in shown}, key=lambda vid: _vehicle_order(vid, vehicles)):
         rows = []
         for dealer in dealers:
             quotes = [o for o in shown if o["dealer_id"] == dealer["id"] and o["vehicle_id"] == vehicle_id]
@@ -1236,6 +1346,227 @@ def offer_board(
     listed = {o["id"] for o in shown} | {i for entry in unpriced for i in entry["offer_ids"]}
     history = _in_log_order([o for o in analyzed if o["id"] not in listed], "date", "round")
     return {"tables": tables, "unpriced": unpriced, "history": [o["id"] for o in reversed(history)]}
+
+
+# --- the overview page -------------------------------------------------------
+
+# Which of a dealer's actions is their one next step. Naming the car comes first, because a quote is not
+# compared until then, which can change every step after it.
+_STEP_ORDER = (
+    "set_vehicle",
+    "counter",
+    "buyers_order",
+    "confirm_financing",
+    "confirm_quote",
+    "ask_itemized",
+    "first_contact",
+    "final_bid",
+    "follow_up",
+    "reply",
+    "task",
+)
+# The steps that are a message to write, so that an unsent draft belongs beside them.
+_DRAFTED = {
+    "counter",
+    "confirm_financing",
+    "confirm_quote",
+    "ask_itemized",
+    "first_contact",
+    "final_bid",
+    "follow_up",
+}
+_ASKED = {
+    "price_request": "Asked for a price",
+    "counter": "Countered",
+    "confirm": "Asked them to confirm",
+}
+
+
+def _uncitable_words(offer: dict, preferences: dict) -> str:
+    """Why a price is never cited, in the order citable_level rejects it."""
+    if offer["otd_kind"] != "itemized":
+        return {"estimate": "spoken", "advertised": "advertised"}.get(offer["otd_kind"], "total only")
+    if preferences.get("exclude_add_ons", "yes") == "yes" and split_list(offer["add_ons"]):
+        return "add-ons"
+    return "not citable" if offer["payment_method"] else "ask about financing"
+
+
+def _price_notes(offer: dict) -> list[str]:
+    return [
+        words
+        for words, applies in (
+            ("needs their financing", offer["financing"] == "with"),
+            ("expired", offer["expired"]),
+            ("car sold", offer["car_sold"]),
+        )
+        if applies
+    ]
+
+
+def _car_prices(state: dict, labels: dict, vehicles: dict[str, dict]) -> list[dict]:
+    """Per car, the price on the top row of its Offers table and what to cite if that one cannot be."""
+    offers = {o["id"]: o for o in state["offers"]}
+    declined = {d["id"] for d in state["dealers"] if d["status"] == "declined"}
+    preferences = state["config"]["preferences"]
+    tables = {t["vehicle_id"]: t for t in state["board"]["tables"]}
+    prices = []
+    for vehicle_id in sorted(vehicles, key=lambda vid: _vehicle_order(vid, vehicles)):
+        rows = tables[vehicle_id]["rows"] if vehicle_id in tables else []
+        entry = {"vehicle_id": vehicle_id, "car": labels[vehicle_id]["long"], "price": None}
+        if rows and rows[0]["price"] is not None:
+            line = rows[0]["lines"][0]
+            offer = offers[line["id"]]
+            citable = offer["citable"] != CITABLE_NONE
+            instead = state["best"]["by_vehicle"][vehicle_id]
+            notes = _price_notes(offer) + (["dealer declined"] if offer["dealer_id"] in declined else [])
+            entry.update(
+                price=line["price"],
+                dealer_id=rows[0]["dealer_id"],
+                to_target=line["to_target"],
+                citable=citable,
+                notes=notes if citable else [_uncitable_words(offer, preferences), *notes],
+                cite=None
+                if citable or not instead
+                else {"otd": offers[instead]["otd_number"], "notes": _price_notes(offers[instead])},
+            )
+        prices.append(entry)
+    return prices
+
+
+def _their_price(state: dict, dealer_id: str, vehicle_id: str, labels: dict) -> dict | None:
+    """The dealer's own row on the Offers page, for the car of the step when they have it."""
+    offers = {o["id"]: o for o in state["offers"]}
+    found = [
+        (table["vehicle_id"], row["lines"][0])
+        for table in state["board"]["tables"]
+        for row in table["rows"]
+        if row["dealer_id"] == dealer_id and row["price"] is not None
+    ]
+    if not found:
+        return None
+    car, line = next((f for f in found if f[0] == vehicle_id), found[0])
+    offer = offers[line["id"]]
+    words = (
+        [] if offer["citable"] != CITABLE_NONE else [_uncitable_words(offer, state["config"]["preferences"])]
+    )
+    return {
+        "car": labels.get(car, {}).get("short", ""),
+        "otd": line["price"],
+        "notes": words + _price_notes(offer),
+    }
+
+
+def _needs_doing_now(action: dict, today: date) -> bool:
+    """A task with no date, or one that is close, is the owner's move now."""
+    due = action.get("due", "")
+    return not due or (date.fromisoformat(due) - today).days <= REMIND_WITHIN_DAYS
+
+
+def _waiting_step(state: dict, dealer_id: str, today: date) -> str:
+    """What the dealer was last asked, and the day a reminder is suggested."""
+    sent = [m for m in state["messages"] if m["dealer_id"] == dealer_id and m["direction"] == "out"]
+    last = _in_log_order(sent, "date")[-1]
+    said = _ASKED.get(last["purpose"], "You wrote")
+    step = f"{said} {_day(last['date'])}." if last["date"] else f"{said}."
+    current = state["round"]["current"]
+    closing = [d for d in (state["round"]["due"], state["config"]["buyer"].get("deadline", "")) if d]
+    # Round 4 has no follow-ups; see derive_actions.
+    if current < 4 and closing:
+        remind = date.fromisoformat(min(closing)) - timedelta(days=REMIND_WITHIN_DAYS)
+        remind = max(remind, today + timedelta(days=1))
+        step += f" Remind them {_day(remind.isoformat())}."
+    return step
+
+
+def _days_until(iso: str, today: date) -> int | None:
+    return (date.fromisoformat(iso) - today).days if iso else None
+
+
+def overview(state: dict, today: date) -> dict:
+    """What the dashboard's Overview page says, so that it is decided and tested here.
+
+    {days_left, round_ends_in, cars, your_move, waiting, on_hold, declined, not_contacted, quiet}.
+    `cars` has one entry per configured car: {vehicle_id, car, price} plus, when it has a price,
+    {dealer_id, to_target, citable, notes, cite}. The three groups hold rows {dealer_id, kind, step,
+    more, theirs, draft_rounds}; a task with no dealer is a row with a blank dealer_id. Each dealer is
+    in exactly one of the groups or the last three lists, which hold ids of dealers with no row.
+    """
+    vehicles = {v["id"]: v for v in state["vehicles"]}
+    labels = car_labels(vehicles)
+    by_dealer: dict[str, list[dict]] = {}
+    for action in state["actions"]:
+        by_dealer.setdefault(action["dealer_id"], []).append(action)
+
+    result = {
+        "days_left": _days_until(state["config"]["buyer"].get("deadline", ""), today),
+        "round_ends_in": _days_until(state["round"]["due"], today),
+        "cars": _car_prices(state, labels, vehicles),
+        "your_move": [],
+        "waiting": [],
+        "on_hold": [],
+        "declined": [],
+        "not_contacted": [],
+        "quiet": [],
+    }
+    sort_keys: dict[str, tuple] = {}
+
+    # `actions` are the dealer's, led by the one `step` words when the row is about that action.
+    def row(dealer_id: str, kind: str, step: str, actions: list[dict], vehicle_id: str = "") -> dict:
+        written = any(m["dealer_id"] == dealer_id and m["direction"] == "out" for m in state["messages"])
+        shown = actions[0] if actions and actions[0]["kind"] == kind else None
+        draft_rounds = []
+        if shown and kind in _DRAFTED:
+            # A dealer never written to may still have only the round 1 draft waiting.
+            draft_rounds = list(dict.fromkeys([shown["round"], *([] if written else [1])]))
+        others = actions[1:] if shown else actions
+        return {
+            "dealer_id": dealer_id,
+            "kind": kind,
+            "step": step,
+            "more": list(dict.fromkeys(a["step"] for a in others if a["step"] != step)),
+            "theirs": _their_price(state, dealer_id, vehicle_id, labels) if dealer_id else None,
+            "draft_rounds": draft_rounds,
+        }
+
+    for position, dealer in enumerate(state["dealers"]):
+        did = dealer["id"]
+        actions = sorted(by_dealer.get(did, []), key=lambda a: _STEP_ORDER.index(a["kind"]))
+        owes = state["waiting"].get(did, {}).get("owes")
+        since = state["waiting"].get(did, {}).get("since", "")
+        pressing = [a for a in actions if a["kind"] != "task" or _needs_doing_now(a, today)]
+        if dealer["status"] == "declined":
+            result["declined"].append(did)
+        elif dealer["on_hold"]:
+            tasks = [a["step"] for a in pressing if a["kind"] == "task"]
+            step = " ".join([f"Until {_day(dealer['hold_until'])}.", *tasks])
+            rest = [a for a in actions if a["step"] not in tasks]
+            result["on_hold"].append(row(did, "hold", step, rest))
+            sort_keys[did] = (dealer["hold_until"], position)
+        elif pressing or owes == "buyer":
+            if pressing:
+                first = pressing[0]
+                later = [a for a in actions if a is not first]
+                entry = row(did, first["kind"], first["step"], [first, *later], first["vehicle_id"])
+            else:
+                entry = row(did, "reply", "Reply to them.", actions)
+            result["your_move"].append(entry)
+            turn = {"buyer": 0, "dealer": 1, None: 2}[owes]
+            has_counter = any(a["kind"] == "counter" for a in actions)
+            sort_keys[did] = (not has_counter, turn, since or "9999", position)
+        elif owes == "dealer":
+            result["waiting"].append(row(did, "waiting", _waiting_step(state, did, today), actions))
+            sort_keys[did] = (since or "9999", position)
+        elif any(entry["dealer_id"] == did for entry in (*state["offers"], *state["messages"])):
+            result["quiet"].append(did)
+        else:
+            result["not_contacted"].append(did)
+
+    for group in ("your_move", "waiting", "on_hold"):
+        result[group].sort(key=lambda r: sort_keys[r["dealer_id"]])
+    loose = sorted(by_dealer.get("", []), key=lambda a: a.get("due") or "")
+    # The page already labels these rows as the owner's task.
+    result["your_move"] += [row("", "task", a["step"].removeprefix("Your task: "), [a]) for a in loose]
+    return result
 
 
 # --- line-item checker -------------------------------------------------------

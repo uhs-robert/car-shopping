@@ -66,6 +66,33 @@ button.price_link { border: 0; background: none; padding: 0; min-height: 0; font
 .under button.price_link { font-weight: 400; }
 ul.unpriced { list-style: none; }
 ul.unpriced li + li { margin-top: .6rem; }
+/* The overview: a status strip, then one row per dealer. */
+.strip { display: flex; flex-wrap: wrap; padding: 0; }
+.strip > * { padding: .7rem 1rem; border-left: 1px solid var(--line); color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.strip > :first-child { border-left: 0; }
+.strip_time button { margin-top: .4rem; }
+.car_price { flex: 1 1 260px; }
+.car_numbers { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+.distance { font-weight: 600; }
+.distance.good { color: var(--good); } .distance.warn { color: var(--warn); } .distance.bad { color: var(--bad); }
+.move_card { padding: 0; }
+/* A link to one draft scrolls to it, clear of the top bar. */
+details.card { scroll-margin-top: 4rem; }
+.moves { list-style: none; margin: 0; padding: 0; }
+.moves li { display: grid; grid-template-columns: 230px minmax(0, 1fr) 140px; gap: .2rem 1rem; align-items: center; padding: .6rem 1rem; min-height: 56px; overflow-wrap: anywhere; }
+.moves li + li, .rest { border-top: 1px solid var(--line); }
+.moves .who { font-weight: 600; color: inherit; text-decoration: none; }
+.theirs { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.moves .act { text-align: right; }
+.moves summary, .rest > summary { cursor: pointer; color: var(--muted); }
+.rest > summary { padding: .6rem 1rem; }
+.moves li.first { box-shadow: inset 4px 0 var(--accent); }
+.moves li.first .step { font-weight: 600; font-size: 1.1rem; }
+.moves li.first .step details { font-weight: 400; }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.nothing { padding: 0 1rem; }
+.quiet .move_card { background: none; }
+.quiet .who { font-weight: 400; }
 @media (max-width: 640px) {
   .offer_table, .offer_table tbody, .offer_table td { display: block; }
   .offer_table { background: none; }
@@ -91,4 +118,13 @@ ul.unpriced li + li { margin-top: .6rem; }
   .sort_menu select { min-height: 44px; }
   nav a { padding: .5rem .6rem; }
   .toolbar > * { flex: 1 1 auto; }
+  .strip { display: block; }
+  .strip > * { display: block; border-left: 0; padding: .55rem .8rem; }
+  .strip > * + * { border-top: 1px solid var(--line); }
+  .strip_time { display: flex; gap: 0 .6rem; align-items: baseline; flex-wrap: wrap; }
+  .moves li { grid-template-columns: minmax(0, 1fr) auto; padding: .6rem .8rem; min-height: 0; }
+  .moves .top { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; }
+  .moves .theirs { text-align: right; }
+  .moves li.first .step, .moves li.first .act { grid-column: 1 / -1; }
+  .moves li.first .act .btn { display: block; text-align: center; margin-top: .3rem; }
 }
