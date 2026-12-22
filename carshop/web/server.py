@@ -380,8 +380,13 @@ def make_handler(ws: Workspace):
     return Handler
 
 
+class DashboardServer(ThreadingHTTPServer):
+    # Each picture takes its own connection, and past the default queue of 5 a burst stalls for a second.
+    request_queue_size = 64
+
+
 def make_server(ws: Workspace, port: int = 8765) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((HOST, port), make_handler(ws))
+    return DashboardServer((HOST, port), make_handler(ws))
 
 
 def serve(ws: Workspace, port: int = 8765) -> None:
