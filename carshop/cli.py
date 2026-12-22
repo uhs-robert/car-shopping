@@ -68,7 +68,9 @@ def cmd_status(args) -> int:
             print(f"        ! {o['msrp_note']}")
         if o["car_sold"]:
             print(f"        ! {analysis.SOLD_WARNING}")
-        if o["superseded"]:
+        if o["outdated_by"]:
+            print("        ! A newer total from this dealer is higher, so it is not cited.")
+        elif o["superseded"]:
             print("        ! Replaced by a later quote from this dealer, so it is not cited.")
         elif o["otd_kind"] == "itemized" and not o["financing"]:
             print("        ! Not cited until they say whether it depends on financing through them.")

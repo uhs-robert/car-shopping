@@ -45,7 +45,38 @@ input, select, textarea { font: inherit; width: 100%; padding: .4rem .5rem; bord
 .checklist { display: flex; gap: .3rem; flex-wrap: wrap; }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 pre.wrap { white-space: pre-wrap; margin: 0; font: inherit; }
+/* The offers board: a tbody per dealer, which a phone shows as a card. */
+.offer_table tbody { border-bottom: 2px solid var(--line); }
+.offer_table td { border-bottom: 0; }
+.offer_table .dealer, .offer_table .reply { white-space: nowrap; }
+.offer_table .line_break { display: none; }
+.quote { white-space: nowrap; }
+.quote + .quote { margin-top: .3rem; }
+.quote a.vin { color: inherit; }
+.quote.under { padding-left: .6rem; border-left: 2px solid var(--line); }
+.quote.outdated .price_link { color: var(--muted); }
+button.price_link { border: 0; background: none; padding: 0; min-height: 0; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--accent); }
+.under button.price_link { font-weight: 400; }
+ul.unpriced { list-style: none; }
+ul.unpriced li + li { margin-top: .6rem; }
 @media (max-width: 640px) {
+  .offer_table, .offer_table tbody, .offer_table td { display: block; }
+  .offer_table { background: none; }
+  .offer_table thead { display: none; }
+  .offer_table tbody { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    margin-bottom: .6rem; padding: .5rem .7rem; }
+  .offer_table tr { display: contents; }
+  .offer_table td { border: 0; padding: .2rem 0; }
+  .offer_table td[data-label] { display: flex; justify-content: space-between; gap: 1rem; text-align: right; }
+  .offer_table td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left; flex: none; }
+  .offer_table td.empty { display: none; }
+  .offer_table .dealer { font-weight: 700; }
+  .offer_table .reply { order: 1; }
+  .offer_table .line_break { display: block; border-top: 1px solid var(--line); margin-top: .3rem; }
+  .quote { white-space: normal; }
+  .quote.under { border-left: 0; padding-left: 0; }
+  button.price_link { min-height: 36px; }
   body { font-size: 16px; }
   main { padding: .6rem .5rem 4rem; }
   .big { font-size: 1.4rem; }

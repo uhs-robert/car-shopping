@@ -113,6 +113,103 @@ function value_html(v) {
   return `<span>${esc(v)}</span>`;
 }
 
+/* ---------- the offers board ---------- */
+
+const CONDITION_LABELS = { with: "With their financing", without: "Without", unconfirmed: "Not confirmed" };
+
+const SHORT_LABELS = { with: "With", without: "Without", unconfirmed: "Not confirmed" };
+
+const price_button = (id, text) => `<button class="price_link" data-edit="offers:${esc(id)}">${esc(text)}</button>`;
+
+function quote_html(quote, index) {
+  const offer = by_id(state.offers, quote.id);
+  const car = offer.car_id && car_of(offer.car_id);
+  const vin = car ? `<a class="vin" href="${car_href(car.id)}">${esc(quote.vin_label)}</a>` : esc(quote.vin_label);
+  const beside = [
+    quote.apr ? `${esc(quote.apr)}% APR` : "",
+    index ? esc(quote.solid) : "",
+    index && quote.expiry ? esc(`${quote.expired ? "expired" : "expires"} ${short_date(quote.expiry)}`) : "",
+  ].filter(Boolean).join(", ");
+  const tags = [
+    quote.not_itemized ? '<span class="tag warn">not itemized</span>' : "",
+    quote.add_ons ? `<span class="tag warn">add-ons ${money(quote.add_ons)}</span>` : "",
+    quote.car_sold ? '<span class="tag bad">car sold</span>' : "",
+  ].join("");
+  return `<div class="quote${index ? " under" : ""}${quote.outdated ? " outdated" : ""}">
+    <div>${price_button(quote.id, money(quote.otd))} <span class="small muted">${beside}</span></div>
+    <div class="small muted">${vin}</div>${tags ? `<div>${tags}</div>` : ""}${quote.note ? `<div class="small muted">${esc(quote.note)}</div>` : ""}</div>`;
+}
+
+// One value when every price on the line agrees, else one per price, named by its column.
+function per_price(items, show) {
+  const shown = items.map(show);
+  if (new Set(shown).size < 2) return shown[0] || "";
+  return items.map((item, i) => (shown[i] ? `<div><span class="small muted">${SHORT_LABELS[item.condition]}:</span> ${shown[i]}</div>` : "")).join("");
+}
+
+const solid_html = (s) => `${esc(s.text)}${s.lines_missing ? ' <div class="small muted">lines not recorded</div>' : ""}`;
+const expiry_html = (e) => {
+  if (!e.date) return "";
+  return e.expired ? `<span class="tag bad">expired ${esc(short_date(e.date))}</span>` : esc(short_date(e.date));
+};
+
+function target_distance_html(line) {
+  const t = line.to_target;
+  if (!t) return "";
+  const cls = { at_or_below_target: "good", between: "warn", above_walk_away: "bad" }[t.status] || "";
+  const text = t.amount === 0 ? "at target" : `${money(Math.abs(t.amount))} ${t.amount > 0 ? "over" : "under"}`;
+  return `<span class="tag ${cls}">${text}</span>${t.of > 1 ? `<div class="small muted">${SHORT_LABELS[t.condition].toLowerCase()}</div>` : ""}`;
+}
+
+function reply_html(reply, hold_until) {
+  const owed = reply ? `<div><span class="tag ${reply.owes === "buyer" ? "warn" : ""}">${reply.owes === "buyer" ? "you owe" : "they owe"}</span> <span class="small muted">since ${esc(short_date(reply.since) || "an undated message")}</span></div>` : "";
+  return owed + (hold_until ? `<div><span class="tag">on hold until ${esc(short_date(hold_until))}</span></div>` : "");
+}
+
+const declined_tag = (dealer_id) => (by_id(state.dealers, dealer_id)?.status === "declined" ? ' <span class="tag bad">declined</span>' : "");
+
+// A tbody per dealer keeps their cars together, as rows on a wide screen and as one card on a phone.
+function board_table(table) {
+  const conditions = Object.keys(CONDITION_LABELS).filter((c) => c !== "unconfirmed" || table.has_unconfirmed);
+  const headers = ["Dealer", ...conditions.map((c) => CONDITION_LABELS[c]), "How solid", "Expires", "Next reply", "To target"];
+  const td = (label, html, cls = "") => `<td class="${cls}${html ? "" : " empty"}" data-label="${esc(label)}"><div>${html}</div></td>`;
+  const bodies = table.rows.map((row) => {
+    const span = `rowspan="${row.lines.length}"`;
+    const reply = reply_html(row.reply, row.hold_until);
+    const lines = row.lines.map((line, i) => `<tr>
+      ${i ? '<td class="line_break"></td>' : `<td class="dealer" ${span}><a href="#/dealers/dealer_${esc(row.dealer_id)}">${esc(dealer_name(row.dealer_id))}</a>${declined_tag(row.dealer_id)}</td>`}
+      ${conditions.map((c) => td(CONDITION_LABELS[c], line.cells[c].map(quote_html).join(""))).join("")}
+      ${td("How solid", per_price(line.solid, solid_html))}
+      ${td("Expires", per_price(line.expires, expiry_html))}
+      ${i ? "" : `<td class="reply${reply ? "" : " empty"}" data-label="Next reply" ${span}><div>${reply}</div></td>`}
+      ${td("To target", target_distance_html(line))}</tr>`);
+    return `<tbody>${lines.join("")}</tbody>`;
+  });
+  return `<div class="table_wrap"><table class="offer_table"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>${bodies.join("")}</table></div>`;
+}
+
+const unpriced_quote = (o) => price_button(o.id, o.advertised_price ? `advertised ${money(o.advertised_price)}` : "quote with no total");
+
+function unpriced_html(entries) {
+  if (!entries.length) return "";
+  const items = entries.map((e) => {
+    const hold = by_id(state.dealers, e.dealer_id);
+    const reply = reply_html(state.waiting[e.dealer_id], hold.on_hold ? hold.hold_until : "");
+    const quotes = e.offer_ids.map((id) => unpriced_quote(by_id(state.offers, id))).join(" ");
+    return `<li><strong>${esc(dealer_name(e.dealer_id))}</strong>${declined_tag(e.dealer_id)} ${quotes}${reply}</li>`;
+  });
+  return `<h2>No price yet</h2><ul class="card unpriced">${items.join("")}</ul>`;
+}
+
+function history_html(ids) {
+  if (!ids.length) return "";
+  const rows = ids.map((id) => {
+    const o = by_id(state.offers, id);
+    return [dealer_name(o.dealer_id), vehicle_label(o.vehicle_id), num(money(o.otd_number)), o.otd_kind || "total only", o.date, raw(row_buttons("offers", o.id))];
+  });
+  return fold("offer_history", `Show history (${ids.length} replaced)`, table_html(["Dealer", "Car", "OTD", "Kind", "Date", ""], rows, "stack"));
+}
+
 /* ---------- views ---------- */
 
 const views = {
@@ -148,19 +245,14 @@ const views = {
   },
 
   offers() {
-    const ranked = state.offers.filter((o) => o.otd_number !== null && o.otd_number !== undefined).sort((a, b) => a.otd_number - b.otd_number);
-    const rest = state.offers.filter((o) => !ranked.includes(o));
-    const line = (o, i) => [
-      i === null ? "-" : i + 1, dealer_name(o.dealer_id), raw(`${esc(vehicle_label(o.vehicle_id))}<div>${offer_car_link(o)}</div>`),
-      { num: true, html: esc(money(o.otd_number)) + (o.car_sold && o.otd_number !== null ? '<div><span class="tag bad">car sold</span></div>' : "") },
-      num(o.discount === null || o.discount === undefined ? "" : money(o.discount)), num(pct(o.discount_pct)), raw(msrp_tag(o)),
-      raw(o.superseded ? '<span class="tag">replaced by a later quote</span>' : `<div>${citable_tag(o.citable)}</div>${financing_tag(o)}`), raw(target_tag(o.target_status)), o.round, o.date, raw(row_buttons("offers", o.id)),
-    ];
+    const board = state.board;
+    const tables = board.tables.map((t) => `<h2>${esc(t.vehicle_id ? vehicle_label(t.vehicle_id) : "Vehicle not recorded")}</h2>${board_table(t)}`);
     return `<h1>Offers</h1>
     ${sold_notice(by_id(state.offers, state.best.overall))}
-    <div class="toolbar"><span class="muted">Ranked by out-the-door price. Discount is MSRP minus OTD, and counts as "vs sticker" only when the MSRP came from the window sticker. Vehicle rank never affects order.</span><span class="spacer"></span><button class="primary" data-add="offers">Add offer</button></div>
-    ${table_html(["#", "Dealer", "Car", "OTD", "Discount", "%", "Basis", "Citable", "Vs target", "Round", "Date", ""], ranked.map((o, i) => line(o, i)))}
-    ${rest.length ? "<h2>Without an OTD</h2>" + table_html(["#", "Dealer", "Car", "OTD", "Discount", "%", "Basis", "Citable", "Vs target", "Round", "Date", ""], rest.map((o) => line(o, null))) : ""}`;
+    <div class="toolbar"><span class="muted">Lowest price first. Tap a price to edit or delete it.</span><span class="spacer"></span><button class="primary" data-add="offers">Add offer</button></div>
+    ${tables.join("") || '<p class="muted">No prices yet.</p>'}
+    ${unpriced_html(board.unpriced)}
+    ${history_html(board.history)}`;
   },
 
   dealers() {
@@ -173,7 +265,7 @@ const views = {
       }).join("");
       const contact = [d.email && `<a href="mailto:${esc(d.email)}">${esc(d.email)}</a>`, d.phone && `<a href="tel:${esc(d.phone)}">${esc(d.phone)}</a>`, d.form_url && (/^https?:\/\//i.test(d.form_url) ? `<a href="${esc(d.form_url)}" target="_blank" rel="noopener">web form</a>` : esc(d.form_url))].filter(Boolean).join(" - ");
       return `<div class="card" id="dealer_${esc(d.id)}">
-        <div class="toolbar"><strong>${esc(d.name)}</strong><span class="tag">${esc(d.status)}</span>${waiting_tag(d.id)}<span class="muted">${esc(d.city)}</span><span class="spacer"></span>
+        <div class="toolbar"><strong>${esc(d.name)}</strong><span class="tag">${esc(d.status)}</span>${waiting_tag(d.id)}${d.on_hold ? `<span class="tag">on hold until ${esc(d.hold_until)}</span>` : ""}<span class="muted">${esc(d.city)}</span><span class="spacer"></span>
           <a class="btn" href="/visit/${encodeURIComponent(d.id)}">Visit mode</a><a class="btn" href="/brief/${encodeURIComponent(d.id)}">Printable brief</a>
           <button data-edit="dealers:${esc(d.id)}">Edit</button><button class="danger" data-delete="dealers:${esc(d.id)}">Delete</button></div>
         <div>Prefers ${esc(d.contact_method || "?")}${contact ? " - " + contact : ""}</div>
@@ -334,10 +426,10 @@ function show_errors(target, errors) {
 }
 
 // A dialog around `fields`; `save` gets the typed values, and its errors are shown in the dialog.
-function open_form(title, fields, save) {
+function open_form(title, fields, save, extra_buttons = "") {
   document.getElementById("dialog_root").innerHTML = `<div class="modal"><div class="card"><h2 style="margin-top:0">${esc(title)}</h2>
     <form id="row_form"><div id="form_errors"></div><div class="form_grid">${fields}</div>
-    <div class="toolbar"><button class="primary" type="submit">Save</button><button type="button" id="cancel_form">Cancel</button></div></form></div></div>`;
+    <div class="toolbar"><button class="primary" type="submit">Save</button><button type="button" id="cancel_form">Cancel</button><span class="spacer"></span>${extra_buttons}</div></form></div></div>`;
   const form = document.getElementById("row_form");
   document.getElementById("cancel_form").onclick = close_dialog;
   form.onsubmit = async (event) => {
@@ -368,7 +460,7 @@ function open_row_form(table, row_id) {
     if (!existing && !body.id) delete body.id;
     if (existing) await api("PATCH", `/${table}/${encodeURIComponent(row_id)}`, body);
     else await api("POST", `/${table}`, body);
-  });
+  }, existing && table === "offers" ? `<button type="button" class="danger" data-delete="offers:${esc(row_id)}">Delete</button>` : "");
 }
 function close_dialog() { document.getElementById("dialog_root").innerHTML = ""; }
 
@@ -418,7 +510,7 @@ document.addEventListener("click", async (event) => {
   else if (target.dataset.delete) {
     const [t, id] = target.dataset.delete.split(":");
     if (!confirm(`Delete this ${TABLE_TITLES[t]} (${id})?`)) return;
-    try { await api("DELETE", `/${t}/${encodeURIComponent(id)}`); await refresh(); }
+    try { await api("DELETE", `/${t}/${encodeURIComponent(id)}`); close_dialog(); await refresh(); }
     catch (err) { alert((err.errors || [String(err)]).join("\n")); }
   } else if (target.id === "advance_round") {
     try { await api("PUT", "/config", { "rounds.current": state.round.current + 1 }); await refresh(); }

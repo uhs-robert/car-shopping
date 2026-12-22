@@ -1,7 +1,7 @@
-id,name,city,contact_method,form_url,email,phone,contacts,status,incentives_asked,incentives_offered,notes
-riverbend-kia,Riverbend Kia,Springfield,email,,sales@riverbend.example,555-0101,Pat Lee,replied,loyalty,conquest,
-lakeside-hyundai,Lakeside Hyundai,Lakeside,form,https://lakeside.example/quote,,555-0102,Jo Ruiz,replied,loyalty; military,loyalty,
-summit-motors,Summit Motors,Summit,email,,internet@summit.example,555-0103,,contacted,,,
-harbor-kia,Harbor Kia,Harbor City,phone,,,555-0104,Chris Wong,replied,conquest,,
-fairview-hyundai,Fairview Hyundai,Fairview,email,,sales@fairview.example,555-0106,Alex Kim,replied,,,
-northgate-hyundai,Northgate Hyundai,Northgate,form,https://northgate.example/contact,,555-0105,,new,,,
+id,name,city,contact_method,form_url,email,phone,contacts,status,incentives_asked,incentives_offered,hold_until,notes
+riverbend-kia,Riverbend Kia,Springfield,email,,sales@riverbend.example,555-0101,Pat Lee,replied,loyalty,conquest,,
+lakeside-hyundai,Lakeside Hyundai,Lakeside,form,https://lakeside.example/quote,,555-0102,Jo Ruiz,replied,loyalty; military,loyalty,,
+summit-motors,Summit Motors,Summit,email,,internet@summit.example,555-0103,,contacted,,,2026-12-28,
+harbor-kia,Harbor Kia,Harbor City,phone,,,555-0104,Chris Wong,replied,conquest,,,
+fairview-hyundai,Fairview Hyundai,Fairview,email,,sales@fairview.example,555-0106,Alex Kim,replied,,,,
+northgate-hyundai,Northgate Hyundai,Northgate,form,https://northgate.example/contact,,555-0105,,new,,,,
