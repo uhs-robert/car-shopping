@@ -259,19 +259,30 @@ class SupersededTests(RivalTestCase):
 
 class AprAlternativeTests(RivalTestCase):
     def rate(self, otd, apr, **fields):
-        row = {"date": "2027-03-05", "round": "2", **fields}
-        return self.offer(ALPHA, otd, "dealer_financing", apr=apr, **row)
+        row = {"method": "dealer_financing", "date": "2027-03-05", "round": "2", **fields}
+        return self.offer(ALPHA, otd, apr=apr, **row)
 
     def superseded(self):
         return [o["id"] for o in self.state()["offers"] if o["superseded"]]
 
+    def visit_quote(self):
+        return export.visit_brief(self.ws, ALPHA, TODAY)["quote_id"]
+
+    def delete(self, *offers):
+        for offer in offers:
+            self.ws.delete_row("offers", offer["id"])
+
     def test_two_rates_sent_together_both_stand_in_either_order(self):
-        low = self.rate(29000, "4.9")
-        self.rate(30000, "1.9")
         self.offer(BETA, 31000, "dealer_financing")
-        self.assertEqual(self.superseded(), [])
-        self.assertEqual(self.state()["best"]["overall"], low["id"])
-        self.assertEqual(self.cited(BETA), [(29000.0, "with")])
+        for totals in ((29000, 30000), (30000, 29000)):
+            with self.subTest(totals=totals):
+                rows = [self.rate(totals[0], "4.9"), self.rate(totals[1], "1.9")]
+                low = rows[totals.index(29000)]
+                self.assertEqual(self.superseded(), [])
+                self.assertEqual(self.state()["best"]["overall"], low["id"])
+                self.assertEqual(self.cited(BETA), [(29000.0, "with")])
+                self.assertEqual(self.visit_quote(), low["id"])
+                self.delete(*rows)
 
     def test_a_later_date_or_round_replaces_both_rates(self):
         for later in ({"date": "2027-03-06"}, {"round": "3"}):
@@ -279,16 +290,61 @@ class AprAlternativeTests(RivalTestCase):
                 rows = [self.rate(29000, "4.9"), self.rate(30000, "1.9")]
                 rows.append(self.rate(30500, "2.9", **later))
                 self.assertEqual(self.superseded(), [o["id"] for o in rows[:2]])
-                for offer in rows:
-                    self.ws.delete_row("offers", offer["id"])
+                self.delete(*rows)
 
     def test_the_same_rate_or_a_blank_one_still_replaces(self):
         for old_rate, new_rate in (("4.9", "4.90"), ("4.9", ""), ("", "1.9")):
             with self.subTest(old_rate=old_rate, new_rate=new_rate):
                 old, new = self.rate(29000, old_rate), self.rate(30000, new_rate)
                 self.assertEqual(self.superseded(), [old["id"]])
-                for offer in (old, new):
-                    self.ws.delete_row("offers", offer["id"])
+                self.delete(old, new)
+
+    def test_undated_quotes_replace(self):
+        for round_number in ("2", ""):
+            with self.subTest(round=round_number):
+                old = self.rate(29000, "4.9", date="", round=round_number)
+                new = self.rate(30000, "1.9", date="", round=round_number)
+                self.assertEqual(self.superseded(), [old["id"]])
+                self.delete(old, new)
+
+    def test_a_blank_round_on_both_counts_as_the_same_round(self):
+        self.rate(29000, "4.9", round="")
+        self.rate(30000, "1.9", round="")
+        self.assertEqual(self.superseded(), [])
+
+    def test_a_newer_quote_missing_its_vehicle_or_financing_replaces(self):
+        for unclear in ({"vehicle": ""}, {"method": ""}):
+            with self.subTest(unclear=unclear):
+                old = self.rate(29000, "4.9")
+                new = self.rate(30000, "1.9", **unclear)
+                self.assertEqual(self.superseded(), [old["id"]])
+                self.delete(old, new)
+
+    def test_the_visit_takes_the_cheaper_rate_when_one_side_has_no_vin(self):
+        for first_vin, last_vin in (("", "5XYEXAMPLE0000001"), ("5XYEXAMPLE0000001", "")):
+            with self.subTest(first_vin=first_vin, last_vin=last_vin):
+                low = self.rate(29000, "4.9", vin=first_vin)
+                high = self.rate(30000, "1.9", vin=last_vin)
+                self.assertEqual(self.visit_quote(), low["id"])
+                self.delete(low, high)
+
+    def test_the_visit_never_crosses_cars_or_financing_conditions(self):
+        for first, last in (
+            ({"vin": "5XYEXAMPLE0000001"}, {"vin": "5XYEXAMPLE0000002"}),
+            ({"method": "cash"}, {}),
+            ({}, {"method": "cash"}),
+        ):
+            with self.subTest(first=first, last=last):
+                low = self.rate(29000, "4.9", **first)
+                high = self.rate(30000, "1.9", **last)
+                self.assertEqual(self.visit_quote(), high["id"])
+                self.delete(low, high)
+
+    def test_the_visit_never_returns_to_a_revised_quote_that_is_not_itemized(self):
+        self.rate(28000, "4.9", otd_kind="")
+        self.rate(29000, "4.9", otd_kind="")
+        last = self.rate(30000, "1.9", otd_kind="")
+        self.assertEqual(self.visit_quote(), last["id"])
 
     def test_the_visit_is_checked_against_the_cheaper_standing_rate(self):
         self.rate(28000, "4.9")
