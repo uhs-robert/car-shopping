@@ -198,6 +198,7 @@ TABLES: dict[str, Table] = {
                 _f("pros", LIST),
                 _f("cons", LIST),
                 _f("drive_notes"),
+                _f("notes"),
             ),
         ),
         Table(

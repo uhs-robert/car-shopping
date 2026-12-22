@@ -219,7 +219,7 @@ class SpecTests(CarTestCase):
 class RenameAndDeleteTests(CarTestCase):
     def test_rename_moves_notes_specs_and_offers(self):
         self.offer(vin="5xyexample000000l")
-        self.ws.save_car("5XYEXAMPLE000000L", {"pros": "Quiet; Roomy"})
+        self.ws.save_car("5XYEXAMPLE000000L", {"pros": "Quiet; Roomy", "notes": "Ask for Pat\nthen Lee"})
         self.ws.set_specs({"mpg": "25"}, "sticker", vin="5XYEXAMPLE000000L", note="Combined")
         self.ws.rename_car("5xyexample000000l", VIN)
         state = state_of(self.ws)
@@ -227,6 +227,18 @@ class RenameAndDeleteTests(CarTestCase):
         car = state["cars"][0]
         self.assertEqual((car["pros"], car["specs"]["mpg"]["value"]), (["Quiet", "Roomy"], "25"))
         self.assertEqual((car["specs"]["mpg"]["note"], len(car["offer_ids"])), ("Combined", 1))
+        self.assertEqual(car["notes"], "Ask for Pat\nthen Lee")
+
+    def test_a_cars_file_from_before_general_notes_loads_and_saves(self):
+        self.ws.table_path("cars").write_text(
+            "id,vehicle_id,dealer_id,listing_url,availability,checked_on,interest,pros,cons,drive_notes\n"
+            f"{VIN},suv,,,,,,Quiet,,\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(car_of(self.ws, VIN)["notes"], "")
+        self.ws.save_car(VIN, {"notes": "Roof rack is optional"})
+        car = car_of(self.ws, VIN)
+        self.assertEqual((car["pros"], car["notes"]), (["Quiet"], "Roof rack is optional"))
 
     def test_rename_refuses_to_merge_two_sets_of_notes(self):
         self.ws.save_car(VIN, {"pros": "a"})
@@ -400,13 +412,15 @@ class ApiAndCliTests(CarTestCase):
         run("specs", "set", "--vin", VIN.lower(), "--source", "sticker", "--note", "AWD test", "drivetrain=awd", "mpg=25")
         self.assertIn("Skipped mpg", run("specs", "set", "--vin", VIN, "--source", "listing", "mpg=30"))
         self.assertIn("AWD  [sticker]  (AWD test)", run("cars", "show", VIN))
-        run("set", "cars", VIN, "availability=for_sale")
+        run("set", "cars", VIN, "availability=for_sale", "notes=Ask for Pat Lee")
+        self.assertIn("notes:\n  Ask for Pat Lee", run("cars", "show", VIN))
         self.assertIn("for_sale", run("cars", "list"))
         self.assertIn("drivetrain", run("specs", "names"))
         run("cars", "rename", VIN, "5XYEXAMPLE0000007")
         run("export", "csv", "--out", str(self.ws.path / "out.zip"))
         with zipfile.ZipFile(self.ws.path / "out.zip") as archive:
             self.assertIn("5XYEXAMPLE0000007", archive.read("cars.csv").decode())
+            self.assertIn("Ask for Pat Lee", archive.read("cars.csv").decode())
             self.assertIn("drive_notes", archive.read("vehicles.csv").decode())
             self.assertIn("AWD test", archive.read("specs.csv").decode())
 

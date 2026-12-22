@@ -151,6 +151,7 @@ def _car(
         "pros": schema.split_list(saved["pros"]),
         "cons": schema.split_list(saved["cons"]),
         "drive_notes": saved["drive_notes"],
+        "notes": saved["notes"],
         "saved": saved,
         "days_on_lot": days,
         "specs": {
@@ -217,6 +218,8 @@ def render_car_text(state: dict, car: dict) -> str:
     lines = [summary_line(state, car)]
     if car["listing_url"]:
         lines.append(f"listing: {car['listing_url']}")
+    if car["notes"]:
+        lines += ["notes:", *(f"  {line}" for line in car["notes"].splitlines())]
     for key, fact in car["specs"].items():
         if fact["value"] is None:
             value = "unknown (varies between cars)" if fact["varies"] else "unknown"

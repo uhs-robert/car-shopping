@@ -59,7 +59,9 @@ Every VIN on an offer is already a car (`carshop cars list`); add one found on a
 6. Record only what the source says. A feature the listing does not mention is unknown, not `no`: leave it out.
 7. Record availability with the date you checked: `carshop set cars <vin> availability=for_sale|in_transit|not_listed|sold checked_on=YYYY-MM-DD`. A listing that disappeared is `not_listed`, not `sold`, unless the dealer says it sold.
 
-A sold car's written price is still the price to beat, but `context` warns about it: tell the owner before they rely on it. The warning follows the VIN, so record it on every later quote for the same car (`carshop set offers <id> vin=...`), and when you mark a car sold, check that dealer's quotes without a VIN and ask if it is not clear which car they price. A mistyped VIN is corrected with `carshop cars rename <old> <new>`, which keeps the notes and specs. Favorites, ruled out, pros, cons and test drive notes are the owner's: change them only when asked.
+A sold car's written price is still the price to beat, but `context` warns about it: tell the owner before they rely on it. The warning follows the VIN, so record it on every later quote for the same car (`carshop set offers <id> vin=...`), and when you mark a car sold, check that dealer's quotes without a VIN and ask if it is not clear which car they price. A mistyped VIN is corrected with `carshop cars rename <old> <new>`, which keeps the notes and specs. Favorites, ruled out, pros, cons, test drive notes and general notes are the owner's: change them only when asked.
+
+A general remark about one car (what the dealer says about it, who to ask for, a follow-up) goes in its `notes`, never in `drive_notes`, which is only for impressions from driving it. `carshop set cars <vin> notes="..."` replaces the whole field, so read it first with `carshop cars show <vin>` and keep what is there.
 
 ## Aged stock
 
