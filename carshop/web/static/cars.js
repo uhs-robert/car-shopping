@@ -11,12 +11,14 @@ const MAX_PICKS = 4;
 const SPEC_GROUPS = {
   deciding: "What decides it", performance: "Performance", size: "Size and practicality", safety: "Safety and ownership", comfort: "Comfort and tech",
 };
+// Vehicle ids are fold keys too, so the groups' keys are prefixed to keep the two apart.
+const group_fold = (group) => `spec:${group}`;
 // Compared even when nobody knows it, so the gap stays in sight.
 const ALWAYS_COMPARED = "zero_to_sixty";
 
 // Picks are tokens, "car-<VIN>" or "model-<encoded vehicle id>", so a comparison's address holds them.
 const picked = new Set();
-const open_folds = new Set(Object.keys(SPEC_GROUPS));
+const open_folds = new Set(Object.keys(SPEC_GROUPS).map(group_fold));
 let car_filter = "all";
 let show_same = false;
 
@@ -161,7 +163,7 @@ function spec_table(subject, is_car) {
     return `<tr><td>${esc(spec.label)}</td><td>${shown}<div class="source">${source_html(fact)}</div></td><td class="fix">${fix}</td></tr>`;
   }).join("")}</tbody></table>`;
   const [[main_group, main_title], ...more] = Object.entries(SPEC_GROUPS);
-  return `<div><div class="card"><h2>${main_title}</h2>${table(main_group)}</div>${more.map(([group, title]) => fold(group, title, table(group), "card group_card", "")).join("")}</div>`;
+  return `<div><div class="card"><h2>${main_title}</h2>${table(main_group)}</div>${more.map(([group, title]) => fold(group_fold(group), title, table(group), "card group_card", "")).join("")}</div>`;
 }
 
 function offers_on(ids) {
