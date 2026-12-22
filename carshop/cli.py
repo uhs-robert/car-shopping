@@ -11,6 +11,8 @@ from carshop import analysis, cars, draft, drafts, export, pictures, schema
 from carshop.schema import TABLES, ValidationError
 from carshop.workspace import Workspace, WorkspaceError, resolve_workspace_path
 
+VEHICLE_HELP = "the car to write about, for a dealer who quoted more than one"
+
 
 def _money(value) -> str:
     return "n/a" if value is None else f"${value:,.2f}"
@@ -58,12 +60,18 @@ def cmd_status(args) -> int:
         marker = "*" if o["id"] == state["best"]["overall_citable"] else " "
         print(
             f" {marker}{o['id']:<5}{dealers.get(o['dealer_id'], o['dealer_id']):<26}{_money(o['otd_number']):>12}"
-            f"  off MSRP {pct:>6}  {o['citable']:<8}{o['target_status']}" + (f"  ({v['model']})" if v else "")
+            f"  off MSRP {pct:>6}  {o['citable']:<8}{o['target_status']}"
+            + (f"  ({v['model']})" if v else "")
+            + ("  needs their financing" if o["financing"] == "with" else "")
         )
         if o["msrp_flag"]:
             print(f"        ! {o['msrp_note']}")
         if o["car_sold"]:
             print(f"        ! {analysis.SOLD_WARNING}")
+        if o["superseded"]:
+            print("        ! Replaced by a later quote from this dealer, so it is not cited.")
+        elif o["otd_kind"] == "itemized" and not o["financing"]:
+            print("        ! Not cited until they say whether it depends on financing through them.")
     if not offers:
         print("  none yet")
     print("  (* = best citable offer)")
@@ -72,8 +80,19 @@ def cmd_status(args) -> int:
         print(
             f"\nBest trade/private value {_money(analysis.to_number(trade['best']['amount']))}; net cost of best offer {_money(trade['net_cost_best_offer'])}"
         )
+    _print_waiting(state)
     print(f"\n{len(state['actions'])} next action(s); run `carshop next`.")
     return 0
+
+
+def _print_waiting(state: dict) -> None:
+    dealers = {d["id"]: d["name"] for d in state["dealers"]}
+    for owes, title in (("dealer", "They owe the next reply"), ("buyer", "You owe the next reply")):
+        waiting = [(dealers[did], w["since"]) for did, w in state["waiting"].items() if w["owes"] == owes]
+        if waiting:
+            print(f"\n{title}")
+        for name, since in waiting:
+            print(f"  {name} since {since or 'an undated message'}")
 
 
 def cmd_next(args) -> int:
@@ -84,11 +103,12 @@ def cmd_next(args) -> int:
     for a in state["actions"]:
         who = dealers.get(a["dealer_id"], a["dealer_id"] or "-")
         print(f"[round {a['round']}] {who}: {a['text']}")
+    _print_waiting(state)
     return 0
 
 
 def cmd_context(args) -> int:
-    result = draft.draft_context(_workspace(args), args.dealer_id, args.round)
+    result = draft.draft_context(_workspace(args), args.dealer_id, args.round, vehicle_id=args.vehicle)
     if args.json:
         print(json.dumps(result, indent=2))
         return 0
@@ -97,20 +117,24 @@ def cmd_context(args) -> int:
     print(f"ROUND {result['round']}")
     for o in result["offers"]:
         print(
-            f"OFFER {o['id']}: OTD {_money(o['otd_number'])} citable={o['citable']} vin={o['vin'] or 'none'}"
+            f"OFFER {o['id']}: OTD {_money(o['otd_number'])} vehicle={o['vehicle_id'] or 'none'}"
+            f" citable={'replaced' if o['superseded'] else o['citable']}"
+            f" financing={o['financing'] or 'not said'} vin={o['vin'] or 'none'}"
         )
-    rival = result["best_competing"]
-    print(
-        f"CITE: {_money(rival['otd'])} on a {rival['description']}"
-        if rival
-        else "CITE: nothing (no citable competing offer)"
-    )
+    for price in result["cite"]:
+        condition = analysis.FINANCING_PHRASES[price["financing"]]
+        print(f"CITE: {_money(price['otd'])} on a {price['description']}, {condition}")
+    if not result["cite"]:
+        print("CITE: nothing")
     for w in result["warnings"]:
         print(f"WARNING: {w}")
     for m in result["messages"]:
         print(f"MESSAGE {m['date']} {m['direction']} {m['channel']}: {m['subject'] or m['summary']}")
     print("\n--- DRAFT ---")
     print(result["draft"])
+    if result["web_form"]:
+        print("--- WEB FORM ---")
+        print(result["web_form"])
     return 0
 
 
@@ -316,7 +340,7 @@ def cmd_drafts(args) -> int:
         if not rows:
             print("(no drafts)")
     elif action == "new":
-        created = drafts.new_draft(ws, args.dealer_id, args.round, args.reply_to)
+        created = drafts.new_draft(ws, args.dealer_id, args.round, args.reply_to, vehicle_id=args.vehicle)
         print(f"Created {drafts.drafts_dir(ws) / created['path']}")
         for warning in created["warnings"]:
             print(f"WARNING: {warning}")
@@ -356,6 +380,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("context", help="facts and a filled template for the next message to a dealer")
     p.add_argument("dealer_id")
     p.add_argument("--round", type=int, choices=schema.ROUNDS)
+    p.add_argument("--vehicle", metavar="ID", default="", help=VEHICLE_HELP)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_context)
 
@@ -445,6 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     d = ds.add_parser("new", help="write a dealer's round draft from the round template")
     d.add_argument("dealer_id")
     d.add_argument("--round", type=int, choices=schema.ROUNDS)
+    d.add_argument("--vehicle", metavar="ID", default="", help=VEHICLE_HELP)
     d.add_argument("--reply-to", type=int, metavar="ID", help="mail message id of the message being answered")
     d = ds.add_parser("show", help="print a draft")
     d.add_argument("path")

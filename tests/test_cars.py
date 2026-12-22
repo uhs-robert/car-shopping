@@ -53,7 +53,8 @@ class CarTestCase(unittest.TestCase):
         self.ws.add_row("vehicles", {"id": "other", "make": "Kia", "model": "Seltos", "rank": "1"})
 
     def offer(self, dealer="alpha-motors", otd="30000", vin=VIN, **fields):
-        base = {"dealer_id": dealer, "vehicle_id": "suv", "otd": otd, "otd_kind": "itemized", "vin": vin}
+        base = {"dealer_id": dealer, "vehicle_id": "suv", "otd": otd, "otd_kind": "itemized", "vin": vin,
+                "payment_method": "cash"}  # fmt: skip
         return self.ws.add_row("offers", {**base, **fields})
 
 

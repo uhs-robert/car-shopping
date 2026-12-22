@@ -2,9 +2,9 @@ Subject: Re: {{vehicle}} out-the-door price
 
 Hi {{contact_name}},
 
-Thanks for sending your numbers. I'd rather buy from you, so I want to give you the chance to earn it.
+Thanks for sending your numbers. {{cited_offers}} Can you beat that?
 
-I'm holding a written, itemized out-the-door offer of {{best_otd}} on a comparable vehicle. Can you beat it? If so, please send a buyer's order for a specific VIN with every line shown and the out-the-door price (before any down payment or trade) both with and without any rebate that depends on financing through you, plus the APR and loan term if financing is part of either number. Please include a photo or PDF of the window sticker for that VIN.
+If so, please send me the itemized out-the-door total for a specific VIN (before any down payment or trade), both with and without any rebate that depends on financing through you. Typed in the email or as a PDF is fine.
 
 Please leave add-ons off.
 

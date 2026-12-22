@@ -86,8 +86,9 @@ def _newest_first(offers: list[dict]) -> list[dict]:
 def _prices(offers: list[dict]) -> dict:
     """The offer ids and advertised price shown for a car or a model. `best_offer` uses the same
     function as the offers page, so the two cannot disagree; `other_offer` is a price nobody can cite."""
-    best = analysis.pick_best(offers, citable_only=True)
-    other = analysis.pick_best([o for o in offers if o["citable"] == analysis.CITABLE_NONE])
+    standing = [o for o in offers if not o["superseded"]]
+    best = analysis.pick_best(standing, citable_only=True)
+    other = analysis.pick_best([o for o in standing if o["citable"] == analysis.CITABLE_NONE])
     advertised = [to_number(o["advertised_price"]) for o in offers if o["advertised_price"]]
     return {
         "offer_ids": [o["id"] for o in _newest_first(offers)],
