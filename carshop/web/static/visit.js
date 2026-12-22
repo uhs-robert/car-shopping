@@ -246,15 +246,16 @@ const written_date = (iso) => (iso ? new Date(`${iso}T12:00`).toLocaleDateString
 /* The quote's lines still find added fees, but the total they wrote later is the most to sign. */
 function lower_total_card() {
   const lower = offer()?.lower_total;
-  if (!lower) return "";
-  const expired = lower.expired ? `, expired ${written_date(lower.expiry)}` : "";
-  return tiles(card(`They wrote a lower total: ${money(lower.otd)}`, `${written_date(lower.date)}${expired}. Don't sign above it.`), "one");
+  return lower ? tiles(card(`They wrote a lower total: ${money(lower.otd)}`, `${written_date(lower.date)}. Don't sign above it.`), "one") : "";
 }
-/* This screen has no way to accept such a price on purpose, so it says where that is done. */
-function not_saved_card() {
-  if (verdict.code !== "over_own_total" || quote().spoken !== null) return "";
+const paper_above_total = () => verdict.code === "over_own_total" && quote().spoken === null;
+const not_saved_card = () => (paper_above_total() ? tiles(card("Not saved as their new quote", "See My limits."), "one") : "");
+/* For the limits window only: that their total ran out, or that a higher price may be accepted, would
+   help the salesperson. */
+function accept_note() {
+  if (!paper_above_total()) return "";
   const expired = verdict.limits.own_total_expired;
-  return tiles(card("Not saved as their new quote", `${expired ? `Their written total expired ${written_date(expired)}. ` : ""}To accept ${money(quote().new_total || verdict.total)}, add it as a new offer in the dashboard.`), "one");
+  return `${expired ? `Their written total expired ${written_date(expired)}. ` : ""}To accept ${money(quote().new_total || verdict.total)}, add it as a new offer in the dashboard.`;
 }
 const refuse_tile = () => tile("refuse", "They won't fix it", "Time to leave");
 
@@ -267,7 +268,7 @@ function step_view() {
   const unsettled = is_unsettled() ? `${v.why} Not settled yet.` : "";
   if (saved.step === 0) {
     const o = offer();
-    const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}${o.expired ? `, expired ${written_date(o.expiry)}` : ""}`;
+    const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}`;
     return [
       signal("ASK FOR THE PAPERWORK", "Don't talk price until you have it.", words().arrive),
       tiles(vin_card() + card("Their quote", `${o ? `${money(o.quote_total)}. ` : ""}${about}`)) + lower_total_card(),
@@ -341,7 +342,7 @@ function render() {
     <div class="nums">
       <div><small>${price_label}</small><b>${price === null ? "None yet" : esc(money(price))}</b></div>
       <div><small>Price to beat</small><b>${esc(beat_text)}</b></div>
-      ${btn("limits", `<small>${known?.sold_note ? "My limits &bull; note" : "My limits"}</small><b>Show</b>`)}
+      ${btn("limits", `<small>${known?.sold_note || paper_above_total() ? "My limits &bull; note" : "My limits"}</small><b>Show</b>`)}
     </div>
     <main>
       <section class="signal"><div class="verdict ${s.cls}" role="status"><b>${esc(s.word)}</b><span>${esc(s.why)}</span></div>${say(s.line, "huge")}</section>
@@ -440,6 +441,7 @@ function render_limits() {
   const lower = offer()?.lower_total;
   limits_box.innerHTML = `<div class="limits_body"><h2>My limits</h2>
     ${sold_note ? `<p class="sold_note">${esc(sold_note)}</p>` : ""}
+    ${accept_note() ? `<p class="sold_note">${esc(accept_note())}</p>` : ""}
     ${row("Their latest price", verdict.stale ? unknown : latest === null ? "nothing yet" : how, latest, "latest", verdict.stale ? "..." : "None")}
     ${row("My target", target === null ? "not set" : gap(target, "under it", "over it"), target)}
     ${row("Price to beat", beat === null ? "no other written price" : gap(beat, "under it", "over it"), beat)}

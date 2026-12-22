@@ -94,11 +94,12 @@ def draft_context(
     focus = focus or next((o["vehicle_id"] for o in offers if o["vehicle_id"]), "")
     step = analysis.price_step(state["offers"], dealer_id, focus)
     cite = step["cite"]
-    # The dealer's own written total, when that is what the message is about.
-    own_total = step["own"] if step["kind"] == "ask_itemized" and current in (2, 4) else None
-    if current == 4 and step["own"] and step["kind"] in ("confirm_quote", "ask_itemized"):
+    if current == 4 and step["hold"]:
         # With no price to cite, the only written number to hold a visited dealer to is their own.
-        cite = [step["own"]]
+        cite = [step["hold"]]
+    named = step["own"] if current == 2 else step["hold"] if current == 4 else None
+    # The dealer's own written total, when that is what the message is about.
+    own_total = named if named and analysis.is_written_total(named) else None
     vehicle = vehicles.get(focus) or analysis.visit_vehicle(state, dealer, None)
     vehicle_name = analysis.vehicle_name(vehicle)
 

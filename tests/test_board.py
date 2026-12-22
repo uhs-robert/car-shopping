@@ -5,6 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 
 from carshop import analysis, cli, drafts, export
+from carshop.schema import ValidationError
 from tests.test_rivals import ALPHA, BETA, GAMMA, TODAY, RivalTestCase
 
 VIN_A, VIN_B = "5XYEXAMPLE0000001", "5XYEXAMPLE0000002"
@@ -456,6 +457,45 @@ class OwnTotalTests(BoardTestCase):
         context = self.context(ALPHA)
         self.assertIn("$30,500.00", context["draft"])
         self.assertTrue(any("$34,000.00" in w for w in context["warnings"]))
+
+    def test_a_total_not_below_the_quote_without_its_add_ons_is_not_asked_for(self):
+        self.ws.update_row("offers", self.itemized["id"], {"otd": "32000", "add_ons": "Tint:2000"})
+        self.ws.update_row("offers", self.rival["id"], {"otd": "33000"})
+        total = self.total(ALPHA, 31500, vin=VIN_A, date="2027-03-05")
+        self.assertEqual(self.own(), ("ask_itemized", [], None))
+        (request,) = self.requests()
+        self.assertIn("without add-ons", request)
+        self.assertNotIn("31,500", request)
+        self.assertNotIn("31,500", self.context(ALPHA, round_number=4)["draft"])
+        with self.assertRaises(ValidationError):
+            drafts.new_draft(self.ws, ALPHA, today=TODAY)
+        self.ws.update_row("offers", self.itemized["id"], {"payment_method": ""})
+        self.assertEqual(self.own(), ("ask_itemized", [], None), "nor is the higher quote confirmed")
+        self.ws.update_row("offers", total["id"], {"otd": "29500"})
+        self.assertEqual(self.own(), ("ask_itemized", [], 29500))
+
+    def test_a_quote_above_their_total_is_not_confirmed_when_add_ons_hide_the_total(self):
+        self.ws.update_row("offers", self.rival["id"], {"otd": "33000"})
+        self.offer(ALPHA, 32000, vin=VIN_B, add_ons="Tint:2000", date="2027-03-01")
+        self.total(ALPHA, 30500, vin=VIN_A, date="2027-03-05")
+        self.assertEqual(self.own(), ("ask_itemized", [], None))
+        self.assertEqual(self.context(ALPHA, round_number=4)["cite"], [])
+
+    def test_a_total_is_asked_for_beside_a_lower_quote_on_the_other_condition(self):
+        self.ws.update_row("offers", self.rival["id"], {"otd": "33000"})
+        for quoted, written in (("dealer_financing", "cash"), ("cash", "dealer_financing")):
+            with self.subTest(written=written):
+                self.ws.update_row("offers", self.itemized["id"], {"payment_method": written})
+                lower = self.offer(ALPHA, 29000, quoted, vin=VIN_A, date="2027-03-01")
+                total = self.total(ALPHA, 30500, written, vin=VIN_A, date="2027-03-05")
+                self.assertEqual(self.own(), ("ask_itemized", [], 30500))
+                (request,) = self.requests()
+                self.assertIn("$30,500.00", request)
+                self.assertIn("$30,500.00", self.context(ALPHA)["draft"])
+                held_to = self.context(ALPHA, round_number=4)["cite"]
+                self.assertEqual([c["otd"] for c in held_to], [29000.0])
+                for offer in (lower, total):
+                    self.ws.delete_row("offers", offer["id"])
 
     def test_a_total_on_the_vin_of_another_model_is_asked_for_on_that_model(self):
         self.offer(GAMMA, 30000, date="2027-03-01")
