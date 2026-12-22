@@ -5,12 +5,12 @@ Standard library only, Python 3.12+. The CLI (`carshop/cli.py`) and the HTTP ser
 ## Modules
 
 - `schema.py`: `TABLES` (dealers, offers, trade_offers, messages, tasks, vehicles, cars, specs, pictures; each with `columns`, field kinds and choices), `SPECS` (read from `data/specs.json`), `car_id(vin)` (the one way a VIN field is matched), `CONFIG_FIELDS`, `validate_row(table, row, dealer_ids=None, vehicle_ids=None)` returns a normalized row or raises `ValidationError` (`.errors` is a list of strings), `validate_config_value(section, key, raw)`.
-- `workspace.py`: `Workspace(path)` with `read_config()`, `write_config(cfg)`, `get_setting("a.b")`, `set_setting("a.b", raw)`, `read_table(t)`, `write_table(t, rows)`, `add_row(t, fields)` (assigns an id when absent), `update_row(t, id, changes)`, `delete_row(t, id)`, `save_car(vin, changes)` (adds the row on the first save), `set_specs(values, source, vin=, vehicle_id=, note=)`, `rename_car(old, new)`, `pictures_lock()`, `read_template(n)`, `init(sample=False)`. `resolve_workspace_path(flag)` picks the folder: flag, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo. `vehicles` is a table stored in `config.toml` as `[[vehicles]]`; the row functions treat it like the CSV tables, except that they refuse to add or delete `pictures` rows and change only a picture's `view`, `source_url` and `credit`. Errors: `ValidationError` for bad input, `WorkspaceError` for a missing workspace.
-- `analysis.py`: `build_state(ws, today=None)`, `check_line_items_for_offer(ws, offer_id, paperwork)`, `visit_decision(ws, dealer_id, request, words)`, plus the pure helpers `citable_level`, `analyze_offer`, `pick_best`, `best_trade`, `net_cost`, `derive_actions`, `check_line_items`, `visit_verdict`, `default_quote` and `offer_fields`.
+- `workspace.py`: `Workspace(path)` with `read_config()`, `write_config(cfg)`, `get_setting("a.b")`, `set_setting("a.b", raw)`, `read_table(t)`, `write_table(t, rows)`, `add_row(t, fields)` (assigns an id when absent), `update_row(t, id, changes)`, `delete_row(t, id)`, `save_car(vin, changes)` (adds the row on the first save), `set_specs(values, source, vin=, vehicle_id=, note=)`, `rename_car(old, new)`, `pictures_lock()`, `read_template(name)` (a round number or an extra template), `init(sample=False)`. `resolve_workspace_path(flag)` picks the folder: flag, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo. `vehicles` is a table stored in `config.toml` as `[[vehicles]]`; the row functions treat it like the CSV tables, except that they refuse to add or delete `pictures` rows and change only a picture's `view`, `source_url` and `credit`. Errors: `ValidationError` for bad input, `WorkspaceError` for a missing workspace.
+- `analysis.py`: `build_state(ws, today=None)`, `check_line_items_for_offer(ws, offer_id, paperwork)`, `visit_decision(ws, dealer_id, request, words)`, plus the pure helpers `citable_level`, `analyze_offer`, `pick_best`, `current_offers`, `competing_prices`, `price_step`, `price_steps`, `who_owes`, `best_trade`, `net_cost`, `derive_actions`, `check_line_items`, `visit_verdict`, `default_quote` and `offer_fields`.
 - `cars.py`: `with_cars(ws, state)` adds `spec_list`, `cars` and `models` (with their picture records, never a file name) to the state. The car list is built on every read and nothing is written, which is what lets an older workspace load unchanged.
 - `pictures.py`: `add_picture(ws, source, view, vin=, vehicle_id=, source_url=, credit=)`, `add_picture_from_url(ws, url, view, ...)` (the only code that reaches the network; the server does not call it), `remove_picture(ws, id)` (returns the row and a warning when a file stayed), `list_pictures(ws, vin=, vehicle_id=)`, `read_picture(ws, row)` (the bytes and type to serve, or None), `image_type(data)`, and `stored_file(ws, row)`, the only safe way to get from a row to a path. Whatever writes pictures.csv holds `ws.pictures_lock()`, and so does deleting a model.
-- `draft.py`: `draft_context(ws, dealer_id, round=None, today=None)`; fills `{{placeholder}}` templates (`first_name`, `contact_name`, `dealer_name`, `vehicle`, `best_otd`, `deadline`, `from_email`).
-- `drafts.py`: draft files under `<workspace>/drafts/round-N/{emails,phone,website}/` (files directly in `round-N/` are still read; kinds are email, `phone_script` and `web_form`; `new_draft` writes to `emails/`). `list_drafts(ws, round, dealer_id, status, with_body)`, `read_draft`, `show_draft`, `validate_front_matter(front)` (list of problems), `update_draft(ws, path, changes)` (tracking keys and status only; body untouched), `new_draft(ws, dealer_id, round, reply_to)`, `draft_args(ws, path)` (mail-tool fields plus a body-only copy under `drafts/.body/`). Paths are relative to the drafts folder. API: `GET/POST /api/drafts` (`?round=&dealer=&status=&body=1`), `GET/PATCH /api/drafts/round-N/<channel>/file.md`.
+- `draft.py`: `draft_context(ws, dealer_id, round=None, today=None, vehicle_id="")`; fills `{{placeholder}}` templates (`first_name`, `contact_name`, `dealer_name`, `vehicle`, `cited_offers`, `best_otd`, `deadline`, `from_email`, and for a dealer's own quote `their_otd` and `their_car`). `cited_offers` is one or two whole sentences naming the car and each price's financing condition; `best_otd` is the first number alone, for templates written before it, and says so when that price needs financing. A placeholder with no value stays visible.
+- `drafts.py`: draft files under `<workspace>/drafts/round-N/{emails,phone,website}/` (files directly in `round-N/` are still read; kinds are email, `phone_script` and `web_form`; `new_draft` writes to `emails/`). `list_drafts(ws, round, dealer_id, status, with_body)`, `read_draft`, `show_draft`, `validate_front_matter(front)` (list of problems), `update_draft(ws, path, changes)` (tracking keys and status only; body untouched), `new_draft(ws, dealer_id, round, reply_to, vehicle_id=)`, `draft_args(ws, path)` (mail-tool fields plus a body-only copy under `drafts/.body/`). Paths are relative to the drafts folder. API: `GET/POST /api/drafts` (`?round=&dealer=&status=&body=1`), `GET/PATCH /api/drafts/round-N/<channel>/file.md`.
 - `export.py`: `export_csv(ws, out)` (folder, or a zip when `out` ends in `.zip`), `visit_brief(ws, dealer_id, today=None)`, `build_cheatsheet(...)`, `render_brief_text(brief)`, `load_tactics_data()`.
 
 ## Contract for the server
@@ -41,12 +41,29 @@ Call these from handlers; return their results as JSON. Map `ValidationError` to
 today, config {buyer, preferences, rounds}, vehicles [row], dealers [row], trade_offers [row],
 messages [row], tasks [row], incentive_names [str],
 offers [offer row + car_id, car_sold, otd_number, discount, discount_pct, citable ("signed"|"written"|"none"),
+        financing ("without"|"with"|""), superseded,
         target_status ("at_or_below_target"|"between"|"above_walk_away"|"no_target")],
 best {overall: offer id|null, overall_citable: offer id|null, by_vehicle: {vehicle id: offer id|null}},
 trade {best: trade row|null, net_cost_best_offer: number|null},
 round {current, due, complete, overdue, awaiting_dealers [dealer id]},
-actions [{dealer_id, round, kind, text}]   kinds: first_contact, follow_up, ask_itemized, counter, final_bid, buyers_order, task
+waiting {dealer id: {owes ("dealer"|"buyer"), since}},
+actions [{dealer_id, round, kind, text}]   kinds: first_contact, follow_up, set_vehicle, ask_itemized, confirm_financing, confirm_quote, counter, final_bid, buyers_order, task
 ```
+
+### Which price is cited to whom
+
+`price_step` decides it for one dealer and one car, and the actions, drafts and `context` all use it. The visit uses `competing_prices`, the same lookup without the "lower than theirs" rule.
+
+- The same car is the same vehicle entry in the config. An offer with no vehicle matches nothing.
+- A price is cited only when it is lower than the dealer's own itemized price. Add-ons in their price are taken off before comparing.
+- Up to two prices: the lowest without a financing condition (`cash`, `outside_loan`), and the lowest with one (`dealer_financing`) when that is lower still. A financed price is never cited alone to a dealer who quoted only an unfinanced one.
+- A price with no `payment_method` is not cited to anyone until its dealer says whether it depends on financing. As that dealer's own price it is compared only with unfinanced ones, which holds whichever way they answer.
+- A dealer's later itemized quote replaces their earlier one on the same car, unless both name different VINs or different financing conditions. One that does not state its condition replaces either. A replaced offer is `superseded` and never cited.
+- A dealer nobody undercuts is asked to confirm the quote (`round-2-confirm.md`) and gets no price. In visit mode and on the cheatsheet, a price to beat above theirs appears only with the limits.
+
+`price_steps` adds `done`, read from the message log, which does not record what a message was. A counter is a round 2 message sent when there was a lower price to cite. A message that says "confirm" and not "counter" does not count, and with a dealer who quoted several cars the message must name the model and trim. A counter that was due before the round 3 request stays listed in later rounds.
+
+`waiting` comes from each dealer's latest message: by date, then by order in the table, with an undated message placed where it was logged. While the dealer owes the reply, only a counter or a new round is suggested, until the round's due date or the buying deadline is within 3 days or past.
 
 ### Cars and models (added by `with_cars`)
 
@@ -60,7 +77,7 @@ picture {id, view, source_url, credit, saved_on}
 fact {value|null, varies, source, source_url, checked_on, note, from_model}
 ```
 
-`best_offer` is the lowest citable offer and `other_offer` the lowest one nobody can cite. A null `value` is unknown and is never compared.
+`best_offer` is the lowest citable offer that has not been replaced and `other_offer` the lowest one nobody can cite. A null `value` is unknown and is never compared.
 
 ### Line-item check
 
@@ -68,11 +85,11 @@ Paperwork is `[{category, label, amount}]` with category one of `price`, `tax`, 
 
 ### Visit brief (`visit_brief`)
 
-`{today, dealer, vehicles, offers (+ lines, itemized, quote_total, is_written_quote), quote_id, best_competing {otd, vehicle_id, citable}|null, incentives [{name, asked, offered}], messages, trade, tactics, phone_scripts, visit_lines, visit_replies, cheatsheet}`. The brief never carries a rival dealer's name. `cheatsheet` is ready-made text that the printed page and `carshop brief` both render.
+`{today, dealer, vehicles, offers (+ lines, itemized, quote_total, is_written_quote), quote_id, best_competing {otd, vehicle_id, citable, sold, on_screen}|null, incentives [{name, asked, offered}], messages, trade, tactics, phone_scripts, visit_lines, visit_replies, cheatsheet}`. The brief never carries a rival dealer's name. `cheatsheet` is ready-made text that the printed page and `carshop brief` both render.
 
 ### Visit decision (`POST /api/verdict/<dealer id>`)
 
-Sign, counter, your call or leave is decided here and unit tested; the page only shows it. The body is `{offer_id, paperwork [{category, label, amount|null, extra}], own_quote, every_line, spoken, pushed, refused, new_total}`, where a null amount is a line not checked yet and amounts follow the line-item check. The answer is `{code, cls, word, why, line, push_line, bad_rows, unsettled, unchecked, itemized, adopted, total, limits}`, plus `new_offer` (the columns to save a new written price with) once the lines copied for `new_total` reach it.
+Sign, counter, your call or leave is decided here and unit tested; the page only shows it. The body is `{offer_id, paperwork [{category, label, amount|null, extra}], own_quote, every_line, spoken, pushed, refused, new_total}`, where a null amount is a line not checked yet and amounts follow the line-item check. The answer is `{code, cls, word, why, line, push_line, beat_on_screen, bad_rows, unsettled, unchecked, itemized, adopted, total, limits}`, plus `new_offer` (the columns to save a new written price with) once the lines copied for `new_total` reach it.
 
 - Every quoted line must be confirmed before `sign`, and a spoken price never signs.
 - A quote whose lines do not add up to its total counts as a total only: the buyer copies the lines from the dealer's paper until they reach it.
@@ -84,6 +101,6 @@ Sign, counter, your call or leave is decided here and unit tested; the page only
 
 ## For the skill and data-file authors
 
-- Round templates: `carshop/data/templates/round-N.md` are the defaults copied into a new workspace's `templates/`; the workspace copy wins when present. Round 4 is the in-store visit and its written follow-up.
+- Round templates: `carshop/data/templates/round-N.md` are the defaults copied into a new workspace's `templates/`; the workspace copy wins when present. Round 4 is the in-store visit and its written follow-up. `round-2-confirm.md` goes to a dealer who is asked to confirm a quote instead of beating a price, and `web-form.md` is the short round 1 text for a dealer's form. A workspace made before those two existed uses the defaults for them.
 - `carshop/data/tactics.json` must be an object with `tactics` (list of cards with a `name`), `phone_scripts` (list), `visit_lines` (the one line to say per situation; `{beat}`, `{price}` and `{label}` are filled in) and `visit_replies` (`they`, `say`, `also`, `why`, the `tactics` card names it answers, and `first` for the ones shown first and printed). The dashboard and the skill read `tactics` and `phone_scripts`.
-- Citable rule: `signed` needs `otd_kind=itemized`, `buyers_order=yes` and a VIN; `written` needs `otd_kind=itemized`, no add-ons when `preferences.exclude_add_ons` is yes, and an accepted payment method; anything else is `none` and is never cited. `discount` is MSRP minus OTD.
+- Citable rule: `signed` needs `otd_kind=itemized`, `buyers_order=yes` and a VIN; `written` needs `otd_kind=itemized`, no add-ons when `preferences.exclude_add_ons` is yes, and a stated, accepted payment method (`signed` needs the last two as well); anything else is `none` and is never cited. `discount` is MSRP minus OTD.

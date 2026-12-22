@@ -108,15 +108,20 @@ class StorageTests(unittest.TestCase):
 
 
 class CitableTests(unittest.TestCase):
-    base = {"otd": "30000", "otd_kind": "itemized"}
+    base = {"otd": "30000", "otd_kind": "itemized", "payment_method": "cash"}
 
     def test_levels(self):
         signed = {**self.base, "buyers_order": "yes", "vin": "V1"}
         self.assertEqual(analysis.citable_level(signed, PREFS), "signed")
-        self.assertEqual(analysis.citable_level({**self.base, "payment_method": "cash"}, PREFS), "written")
+        self.assertEqual(analysis.citable_level(self.base, PREFS), "written")
         self.assertEqual(analysis.citable_level({**self.base, "otd_kind": "estimate"}, PREFS), "none")
         self.assertEqual(analysis.citable_level({"otd": "", "otd_kind": "itemized"}, PREFS), "none")
         self.assertEqual(analysis.citable_level({**self.base, "buyers_order": "yes"}, PREFS), "written")
+
+    def test_a_price_that_may_depend_on_financing_is_not_citable_even_when_signed(self):
+        unclear = {**self.base, "payment_method": "", "buyers_order": "yes", "vin": "V1"}
+        for preferences in (PREFS, {**PREFS, "payment_methods": []}):
+            self.assertEqual(analysis.citable_level(unclear, preferences), "none")
 
     def test_signed_order_still_needs_no_add_ons_and_an_accepted_method(self):
         signed = {**self.base, "buyers_order": "yes", "vin": "V1"}
@@ -151,7 +156,7 @@ class AnalysisTests(unittest.TestCase):
             state = analysis.build_state(ws, TODAY)
             self.assertEqual(state["best"]["overall"], "o2")
             self.assertEqual(state["best"]["overall_citable"], "o2")
-            self.assertIsNone(state["best"]["by_vehicle"]["tucson"])
+            self.assertEqual(state["best"]["by_vehicle"]["tucson"], "o6")
 
     def test_non_citable_offer_never_headlines_as_best(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -168,28 +173,6 @@ class AnalysisTests(unittest.TestCase):
                 state["trade"]["net_cost_best_offer"], analysis.net_cost(31890.0, state["trade"]["best"])
             )
 
-    def test_round_two_counter_cites_other_dealers_never_the_leader_itself(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = make_ws(tmp, sample=False)
-            ws.set_setting("rounds.current", 2)
-            for name in ("Alpha", "Beta"):
-                ws.add_row("dealers", {"name": name})
-            ws.add_row("offers", {"dealer_id": "alpha", "otd": "30000", "otd_kind": "itemized"})
-            ws.add_row("offers", {"dealer_id": "beta", "otd": "31000", "otd_kind": "itemized"})
-            actions = {a["dealer_id"]: a["text"] for a in analysis.build_state(ws, TODAY)["actions"]}
-            self.assertIn("$31,000.00", actions["alpha"])
-            self.assertIn("$30,000.00", actions["beta"])
-            self.assertNotIn("$30,000.00", actions["alpha"])
-
-    def test_round_two_lone_citable_offer_has_nothing_to_counter_with(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = make_ws(tmp, sample=False)
-            ws.set_setting("rounds.current", 2)
-            ws.add_row("dealers", {"name": "Alpha"})
-            ws.add_row("offers", {"dealer_id": "alpha", "otd": "30000", "otd_kind": "itemized"})
-            (action,) = analysis.build_state(ws, TODAY)["actions"]
-            self.assertEqual(action["kind"], "ask_itemized")
-
     def test_round_four_is_valid_and_asks_the_leader_for_a_buyers_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = make_ws(tmp)
@@ -197,8 +180,8 @@ class AnalysisTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 ws.set_setting("rounds.current", 5)
             state = analysis.build_state(ws, TODAY)
-            (action,) = [a for a in state["actions"] if a["kind"] != "task"]
-            self.assertEqual((action["dealer_id"], action["kind"]), ("riverbend-kia", "buyers_order"))
+            (action,) = [a for a in state["actions"] if a["kind"] == "buyers_order"]
+            self.assertEqual(action["dealer_id"], "riverbend-kia")
             self.assertIn("buyer's order by email", action["text"])
             self.assertTrue(ws.read_template(4).startswith("Subject:"))
 
@@ -213,7 +196,7 @@ class AnalysisTests(unittest.TestCase):
             state = analysis.build_state(ws, TODAY)
             self.assertTrue(state["round"]["complete"])
             self.assertEqual(state["round"]["awaiting_dealers"], [])
-            self.assertEqual([a for a in state["actions"] if a["kind"] != "task"], [])
+            self.assertNotIn("buyers_order", {a["kind"] for a in state["actions"]})
 
     def test_net_cost_uses_best_unexpired_trade(self):
         trades = [
@@ -230,12 +213,14 @@ class AnalysisTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state = analysis.build_state(make_ws(tmp), TODAY)
             kinds = {(a["dealer_id"], a["kind"]) for a in state["actions"]}
-            self.assertIn(("harbor-kia", "counter"), kinds)
+            self.assertIn(("lakeside-hyundai", "counter"), kinds)
+            self.assertIn(("fairview-hyundai", "confirm_quote"), kinds)
+            self.assertIn(("harbor-kia", "ask_itemized"), kinds)
             self.assertIn(("northgate-hyundai", "task"), kinds)
             self.assertTrue(state["round"]["overdue"])
             self.assertFalse(state["round"]["complete"])
 
-    def test_round_one_actions_first_contact_and_follow_up(self):
+    def test_round_one_actions_first_contact_and_nothing_for_a_dealer_who_owes_an_answer(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = make_ws(tmp, sample=False)
             ws.set_setting("rounds.current", 1)
@@ -245,7 +230,7 @@ class AnalysisTests(unittest.TestCase):
                 "messages", {"dealer_id": "beta", "date": "2026-12-10", "direction": "out", "round": "1"}
             )
             kinds = {(a["dealer_id"], a["kind"]) for a in analysis.build_state(ws, TODAY)["actions"]}
-            self.assertEqual(kinds, {("alpha", "first_contact"), ("beta", "follow_up")})
+            self.assertEqual(kinds, {("alpha", "first_contact")})
 
     def test_round_complete_when_every_active_dealer_replied(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -329,9 +314,9 @@ class DraftAndExportTests(unittest.TestCase):
     def test_round_two_context_cites_only_number_never_rival_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = draft.draft_context(make_ws(tmp), "lakeside-hyundai", today=TODAY)
-            self.assertEqual(result["best_competing"]["otd"], 31890.0)
-            self.assertIn("$31,890.00 on a comparable vehicle", result["draft"])
-            self.assertNotIn("Riverbend", result["draft"])
+            self.assertEqual(result["best_competing"]["otd"], 31990.0)
+            self.assertIn("$31,990.00 on a 2027 Hyundai Tucson SEL", result["draft"])
+            self.assertNotIn("Fairview", result["draft"])
 
     def test_no_citable_offer_warns_and_cites_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -350,7 +335,7 @@ class DraftAndExportTests(unittest.TestCase):
             names = export.export_csv(ws, Path(tmp) / "out")
             self.assertEqual(sorted(names), sorted(f"{t}.csv" for t in TABLES))
             with (Path(tmp) / "out" / "offers.csv").open(newline="") as handle:
-                self.assertEqual(len(list(csv.DictReader(handle))), 5)
+                self.assertEqual(len(list(csv.DictReader(handle))), 6)
             export.export_csv(ws, Path(tmp) / "all.zip")
             with zipfile.ZipFile(Path(tmp) / "all.zip") as archive:
                 self.assertEqual(sorted(archive.namelist()), sorted(names))

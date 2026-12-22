@@ -254,7 +254,7 @@ class NewDraftTests(WorkspaceTestCase):
         self.assertIn("Hi Pat,", created["body"])
         self.assertNotIn("Pat Lee", created["body"])
 
-    def test_round_two_draft_without_a_citable_rival_is_refused(self):
+    def test_round_two_draft_for_a_dealer_without_a_price_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Workspace(Path(tmp) / "ws")
             ws.init(sample=False)
@@ -262,7 +262,7 @@ class NewDraftTests(WorkspaceTestCase):
             ws.add_row("dealers", {"name": "Alpha", "email": "a@alpha.example"})
             with self.assertRaises(ValidationError) as ctx:
                 drafts.new_draft(ws, "alpha")
-            self.assertIn("no citable competing offer", ctx.exception.errors[0])
+            self.assertIn("no itemized price", ctx.exception.errors[0])
             self.assertEqual(drafts.list_drafts(ws), [])
 
     def lone_citable_workspace(self, tmp, current):
@@ -271,23 +271,23 @@ class NewDraftTests(WorkspaceTestCase):
         ws.set_setting("rounds.current", current)
         ws.set_setting("buyer.from_email", "sam@example.com")
         ws.add_row("dealers", {"name": "Alpha", "email": "a@alpha.example"})
-        ws.add_row("offers", {"dealer_id": "alpha", "otd": "30000", "otd_kind": "itemized"})
+        ws.add_row("offers", {"dealer_id": "alpha", "otd": "30000", "otd_kind": "itemized", "payment_method": "cash"})  # fmt: skip
         return ws
 
     def test_round_three_sealed_bid_draft_works_for_the_only_dealer_with_a_citable_offer(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = self.lone_citable_workspace(tmp, 3)
+            ws.set_setting("rounds.due_3", "2099-01-01")
             created = drafts.new_draft(ws, "alpha")
             self.assertEqual(created["front"]["round"], 3)
             self.assertEqual(created["warnings"], [])
 
     def test_extra_round_after_a_walkout_sends_a_second_counter_to_a_dealer_already_countered(self):
-        drafts.new_draft(self.ws, "summit-motors", 2)
         with self.assertRaises(ValidationError):
-            drafts.new_draft(self.ws, "summit-motors", 2)
-        first = drafts.list_drafts(self.ws, 2, "summit-motors")[0]["path"]
+            drafts.new_draft(self.ws, "lakeside-hyundai", 2)
+        first = drafts.list_drafts(self.ws, 2, "lakeside-hyundai")[0]["path"]
         drafts.update_draft(self.ws, first, {"status": "sent"})
-        again = drafts.new_draft(self.ws, "summit-motors", 2)
+        again = drafts.new_draft(self.ws, "lakeside-hyundai", 2)
         self.assertNotEqual(again["path"], first)
         self.assertEqual(again["front"]["round"], 2)
 

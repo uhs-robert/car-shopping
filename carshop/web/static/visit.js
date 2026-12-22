@@ -150,7 +150,7 @@ function verdict_request() {
 }
 
 function placeholder(word, why) {
-  return { code: "pending", stale: true, cls: "", word, why, line: words().read, push_line: verdict?.push_line || "", bad_rows: verdict?.bad_rows || [], unsettled: verdict?.unsettled, limits: verdict?.limits || null };
+  return { code: "pending", stale: true, cls: "", word, why, line: words().read, push_line: verdict?.push_line || "", bad_rows: verdict?.bad_rows || [], unsettled: verdict?.unsettled, beat_on_screen: verdict?.beat_on_screen ?? null, limits: verdict?.limits || null };
 }
 
 /* For a switch of quote, where nothing about the old answer still holds. */
@@ -317,11 +317,14 @@ function render() {
   const on_paper = quote().new_total || (known && known.quote !== null && verdict.total !== null && verdict.total !== known.quote);
   const price_label = on_paper ? "On their paper" : "Their quote";
   const price = quote().new_total || (on_paper ? verdict.total : written);
-  const beat = known ? known.beat : (brief.best_competing?.otd ?? null);
+  // A price above theirs would show the salesperson that they are the lowest.
+  const rival = brief.best_competing;
+  const beat = known ? verdict.beat_on_screen : rival?.on_screen ? rival.otd : null;
+  const beat_text = beat !== null ? money(beat) : (known ? known.beat !== null : rival) ? "See limits" : "None yet";
   app.innerHTML = `<header class="top"><span>Leave by <b>${esc(leave_by())}</b></span>${btn("sheet", "More", "", "more")}</header>
     <div class="nums">
       <div><small>${price_label}</small><b>${price === null ? "None yet" : esc(money(price))}</b></div>
-      <div><small>Price to beat</small><b>${beat === null ? "None yet" : esc(money(beat))}</b></div>
+      <div><small>Price to beat</small><b>${esc(beat_text)}</b></div>
       ${btn("limits", `<small>${known?.sold_note ? "My limits &bull; note" : "My limits"}</small><b>Show</b>`)}
     </div>
     <main>
@@ -341,7 +344,7 @@ const their_replies = () => brief.visit_replies.map((r, i) => ({ ...r, i })).fil
 const visit_notes = () => brief.messages.filter((m) => m.channel === "visit" || m.channel === "phone").reverse();
 
 function script_html(s) {
-  const beat = brief.best_competing ? money(brief.best_competing.otd) : "[best written number]";
+  const beat = brief.best_competing?.on_screen ? money(brief.best_competing.otd) : "[best written number]";
   const fill = (text) => esc(String(text).replaceAll("[best written number]", beat));
   const parts = [["Goal", s.goal], ["If they call", s.opener_incoming], ["If you call", s.opener_callback], ["Ask", s.the_ask], ["Time limit", s.time_limit], ["Push once", s.push_once], ["If they keep pushing", s.if_they_keep_pushing], ["Walking out", (s.walkout || []).join(" ")], ["Before leaving", s.before_leaving], ["Close", s.close]];
   return `<details><summary>${esc(s.title)}</summary>

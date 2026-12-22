@@ -56,6 +56,7 @@ function sold_notice(offer) {
 }
 
 function kind_tag(o) {
+  if (o.superseded) return '<span class="tag">replaced by a later quote</span>';
   if (o.citable !== "none") return `<span class="tag ${o.citable === "signed" ? "good" : "warn"}">${esc(o.citable)}</span>`;
   const text = { estimate: "estimate", advertised: "advertised only" }[o.otd_kind] || "not citable";
   return `<span class="tag">${text}</span>`;

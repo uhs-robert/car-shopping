@@ -321,9 +321,10 @@ def new_draft(
     round_number: int | None = None,
     reply_to: int | None = None,
     today: date | str | None = None,
+    vehicle_id: str = "",
 ) -> dict:
     """Create round N's draft for a dealer from the filled round template, status draft."""
-    context = draft_context_module.draft_context(ws, dealer_id, round_number, today)
+    context = draft_context_module.draft_context(ws, dealer_id, round_number, today, vehicle_id)
     current = context["round"]
     dealer = context["dealer"]
     # A sent draft does not block the next one: the extra round after a walkout sends a second
@@ -331,10 +332,11 @@ def new_draft(
     for existing in list_drafts(ws, current, dealer_id):
         if existing.get("kind") == "email" and existing.get("status") != "sent":
             raise ValidationError([f"{dealer_id} already has a round {current} draft: {existing['path']}"])
-    if current == 2 and context["best_competing"] is None:
+    if current == 2 and context["step"] == "ask_itemized":
         raise ValidationError(
             [
-                f"no citable competing offer exists for a round {current} draft; get a written itemized OTD first"
+                f"{dealer_id} has no itemized price without add-ons to "
+                "counter or confirm; ask for one first (--round 1 has the request)"
             ]
         )
     values = context["values"]

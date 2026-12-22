@@ -15,9 +15,19 @@ from carshop.workspace import Workspace
 
 CITABLE_SIGNED = "signed"  # signed buyer's order with a VIN
 CITABLE_WRITTEN = "written"  # itemized written OTD on an accepted payment method, weaker
-CITABLE_NONE = "none"  # estimates and advertised prices are never cited
+CITABLE_NONE = "none"  # estimates, advertised prices and unclear financing are never cited
 
-FOLLOW_UP_AFTER_DAYS = 3
+# Whether an offer's price holds only if the buyer finances through that dealer.
+FINANCING_BY_METHOD = {"cash": "without", "outside_loan": "without", "dealer_financing": "with"}
+FINANCING_PHRASES = {
+    "without": "without a financing condition",
+    "with": "only with financing through the dealer",
+}
+
+# A dealer who owes an answer is left to chase the buyer until a due date is this close.
+REMIND_WITHIN_DAYS = 3
+
+LOG_AS_CONFIRM = "Put the word confirm in the message you log, so it is not taken for a counter."
 
 # Said beside a price to beat whose car is gone. The price still counts; the owner decided that.
 SOLD_WARNING = "The car behind this price is marked sold, so there may be no car to buy at it."
@@ -54,8 +64,22 @@ def _today(today: date | str | None) -> date:
     return today or date.today()
 
 
-def _days_since(raw: str, today: date) -> int | None:
-    return (today - date.fromisoformat(raw)).days if raw else None
+def _in_log_order(rows: list[dict], *columns: str) -> list[dict]:
+    """Rows sorted by `columns`, ties in table order. A blank cell counts as the highest value above
+    it, since rows are added as things happen."""
+    keys, reached = [], dict.fromkeys(columns, "")
+    for row in rows:
+        for column in columns:
+            reached[column] = max(reached[column], row[column])
+        keys.append([row[column] or reached[column] for column in columns])
+    return [rows[i] for i in sorted(range(len(rows)), key=lambda i: keys[i])]
+
+
+def vehicle_name(vehicle: dict | None) -> str:
+    """Year, make, model and trim, which is how a car is named to a dealer."""
+    vehicle = vehicle or {}
+    parts = [str(vehicle[k]) for k in ("year", "make", "model", "trim") if vehicle.get(k)]
+    return " ".join(parts) or vehicle.get("id", "")
 
 
 # --- per-offer analysis ------------------------------------------------------
@@ -70,7 +94,7 @@ def citable_level(offer: dict, preferences: dict) -> str:
         return CITABLE_NONE
     accepted = preferences.get("payment_methods") or []
     method = offer.get("payment_method", "")
-    if method and accepted and method not in accepted:
+    if not method or (accepted and method not in accepted):
         return CITABLE_NONE
     return CITABLE_SIGNED if offer.get("buyers_order") == "yes" and offer.get("vin") else CITABLE_WRITTEN
 
@@ -135,7 +159,8 @@ def analyze_offer(
     offer: dict, vehicle: dict | None, preferences: dict, peers: list[dict] | None = None
 ) -> dict:
     """The offer row plus computed fields: otd_number, discount, discount_pct, discount_basis,
-    msrp_flag, msrp_note, citable, target_status.
+    msrp_flag, msrp_note, financing ("with", "without" or "" when nobody said), citable,
+    target_status.
 
     discount_basis is "vs sticker" only when msrp_source is sticker; any other MSRP is the
     dealer's say-so, so the discount is "vs quoted MSRP". The flag never changes the ranking.
@@ -156,6 +181,7 @@ def analyze_offer(
         "discount_basis": "vs sticker" if offer.get("msrp_source") == "sticker" else "vs quoted MSRP",
         "msrp_flag": msrp_flag,
         "msrp_note": msrp_note,
+        "financing": FINANCING_BY_METHOD.get(offer.get("payment_method", ""), ""),
         "citable": citable_level(offer, preferences),
         "target_status": target_status(otd, vehicle),
     }
@@ -189,7 +215,187 @@ def net_cost(otd: float | None, trade: dict | None) -> float | None:
     return round(otd - (to_number(trade["amount"]) if trade else 0), 2)
 
 
+# --- which price to cite -----------------------------------------------------
+
+
+def _is_itemized_total(offer: dict) -> bool:
+    return offer["otd_number"] is not None and offer["otd_kind"] == "itemized"
+
+
+def _replaces(new: dict, old: dict) -> bool:
+    """Whether a dealer's later itemized quote takes the place of an earlier one. Quotes for two known
+    VINs both stand, and so do a price with and a price without financing. A quote that does not say
+    which it is replaces either, so an outdated price is never cited."""
+    new_car, old_car = car_id(new["vin"]), car_id(old["vin"])
+    return (
+        new["vehicle_id"] == old["vehicle_id"]
+        and (not new_car or not old_car or new_car == old_car)
+        and (new["financing"] == old["financing"] or not new["financing"] or not old["financing"])
+    )
+
+
+def current_offers(analyzed: list[dict]) -> list[dict]:
+    """The offers that still stand, without the quotes their dealer has since replaced."""
+    replaced = set()
+    for dealer_id in {o["dealer_id"] for o in analyzed}:
+        quotes = [o for o in analyzed if o["dealer_id"] == dealer_id and _is_itemized_total(o)]
+        quotes = _in_log_order(quotes, "date", "round")
+        for index, old in enumerate(quotes):
+            if any(_replaces(new, old) for new in quotes[index + 1 :]):
+                replaced.add(old["id"])
+    return [o for o in analyzed if o["id"] not in replaced]
+
+
+def competing_prices(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict[str, dict | None]:
+    """The other dealers' lowest citable offer on the same car, `without` and `with` a financing
+    condition. The same car is the same vehicle entry; an offer that names none matches nothing."""
+    same_car = [
+        o
+        for o in current_offers(analyzed)
+        if vehicle_id and o["vehicle_id"] == vehicle_id and o["dealer_id"] != dealer_id
+    ]
+    return {
+        condition: pick_best([o for o in same_car if o["financing"] == condition], citable_only=True)
+        for condition in ("without", "with")
+    }
+
+
+def _comparable_total(offer: dict) -> float:
+    """A quote with unwanted add-ons is compared as if they were already off, so that a dealer who is
+    lowest without them is not told to beat a higher price."""
+    if offer["citable"] != CITABLE_NONE:
+        return offer["otd_number"]
+    return offer["otd_number"] - sum(line["amount"] for line in parse_lines(offer["add_ons"]))
+
+
+def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
+    """What a dealer's price on one car calls for: {kind, vehicle_id, cite, own, unconfirmed}.
+
+    kind is `counter` (cite the offers in `cite`), `confirm_financing`, `confirm_quote` (nobody is
+    lower on the same terms, so no price is cited) or `ask_itemized`. `own` is the dealer's quote to
+    confirm and `unconfirmed` their quote that does not say whether it depends on financing.
+    """
+    own = [
+        o
+        for o in current_offers(analyzed)
+        if vehicle_id
+        and o["vehicle_id"] == vehicle_id
+        and o["dealer_id"] == dealer_id
+        and _is_itemized_total(o)
+    ]
+    unconfirmed = pick_best([o for o in own if not o["financing"]])
+    step = {"vehicle_id": vehicle_id, "cite": [], "own": None, "unconfirmed": unconfirmed}
+    if not own:
+        return {**step, "kind": "ask_itemized"}
+
+    # An unconfirmed quote is taken as one without a condition: a price below it is then lower
+    # whichever way the dealer answers.
+    own_without = min((_comparable_total(o) for o in own if o["financing"] != "with"), default=None)
+    own_with = min((_comparable_total(o) for o in own if o["financing"] == "with"), default=None)
+    rival = competing_prices(analyzed, dealer_id, vehicle_id)
+    without, financed = rival["without"], rival["with"]
+    if without and without["otd_number"] < (own_with if own_without is None else own_without):
+        step["cite"].append(without)
+    # A price that needs financing is no answer to a dealer who quoted only a price that does not,
+    # so it goes to them only beside one on their own terms.
+    if financed and (step["cite"] or own_with is not None):
+        lower_than = [own_without, own_with, without["otd_number"] if without else None]
+        if all(financed["otd_number"] < total for total in lower_than if total is not None):
+            step["cite"].append(financed)
+
+    if step["cite"]:
+        return {**step, "kind": "counter"}
+    if unconfirmed:
+        return {**step, "kind": "confirm_financing", "own": unconfirmed}
+    quote = pick_best(own, citable_only=True)
+    return {**step, "kind": "confirm_quote" if quote else "ask_itemized", "own": quote}
+
+
+def _known_when_sent(offer: dict, sent_at: int, messages: list[dict]) -> bool:
+    """Whether the buyer already had `offer` when message number `sent_at` went out. Dates decide;
+    on one day, or without a date, the order of the log does."""
+    sent = messages[sent_at]
+    if offer["date"] and sent["date"] and offer["date"] != sent["date"]:
+        return offer["date"] < sent["date"]
+    replies = [
+        i for i, m in enumerate(messages) if m["dealer_id"] == offer["dealer_id"] and m["direction"] == "in"
+    ]
+    same_mail = [i for i in replies if offer["mail_id"] and messages[i]["mail_id"] == offer["mail_id"]]
+    # Of several replies that day the last is taken: a counter listed twice is seen, one missed is not.
+    arrived = same_mail or [i for i in replies if messages[i]["date"] == offer["date"]]
+    return not arrived or arrived[-1] < sent_at
+
+
+def _names_car(message: dict, vehicle: dict) -> bool:
+    label = " ".join(str(vehicle[k]) for k in ("model", "trim") if vehicle.get(k))
+    text = f"{message['subject']} {message['summary']}"
+    return re.search(rf"(?<!\w){re.escape(label)}(?!\w)", text, re.IGNORECASE) is not None
+
+
+def _only_confirms(message: dict) -> bool:
+    """A confirmation is told from a counter by its own words, because an offer edited after the dealer
+    answers looks as if it could have been cited all along."""
+    text = f"{message['subject']} {message['summary']}".lower()
+    return "confirm" in text and "counter" not in text
+
+
+def price_steps(
+    analyzed: list[dict], messages: list[dict], dealer_id: str, vehicles: dict[str, dict]
+) -> list[dict]:
+    """`price_step` for each car the dealer has an itemized quote on, plus `done`: whether a round 2
+    message already said it. The log has no field for what a message was, so a counter is a round 2
+    message sent when there was a lower price to cite, unless it says it only confirms. With several
+    cars it must name the car."""
+    quotes = [o for o in current_offers(analyzed) if o["dealer_id"] == dealer_id and _is_itemized_total(o)]
+    quoted_cars = list(dict.fromkeys(o["vehicle_id"] for o in quotes if o["vehicle_id"]))
+    round_two = [
+        i
+        for i, m in enumerate(messages)
+        if m["dealer_id"] == dealer_id and m["direction"] == "out" and m["round"] == "2"
+    ]
+    steps = []
+    for vehicle_id in quoted_cars:
+        step = price_step(analyzed, dealer_id, vehicle_id)
+        about_car = [
+            i
+            for i in round_two
+            if len(quoted_cars) == 1
+            or _names_car(messages[i], vehicles.get(vehicle_id, {"model": vehicle_id}))
+        ]
+        if step["kind"] == "counter":
+            step["done"] = any(
+                _step_when_sent(analyzed, messages, i, dealer_id, vehicle_id)["kind"] == "counter"
+                for i in about_car
+                if not _only_confirms(messages[i])
+            )
+        else:
+            step["done"] = bool(step["own"]) and any(
+                _known_when_sent(step["own"], i, messages) for i in about_car
+            )
+        steps.append(step)
+    return steps
+
+
+def _step_when_sent(
+    analyzed: list[dict], messages: list[dict], sent_at: int, dealer_id: str, vehicle_id: str
+) -> dict:
+    known = [o for o in analyzed if _known_when_sent(o, sent_at, messages)]
+    return price_step(known, dealer_id, vehicle_id)
+
+
 # --- rounds and next actions -------------------------------------------------
+
+
+def who_owes(dealers: list[dict], messages: list[dict]) -> dict[str, dict]:
+    """{dealer id: {owes: "dealer" or "buyer", since}} from each dealer's latest logged message. `since`
+    is that message's date, empty when it has none. Dealers with no messages are left out."""
+    waiting = {}
+    for dealer in _active_dealers(dealers):
+        log = _in_log_order([m for m in messages if m["dealer_id"] == dealer["id"]], "date")
+        if log:
+            owes = "dealer" if log[-1]["direction"] == "out" else "buyer"
+            waiting[dealer["id"]] = {"owes": owes, "since": log[-1]["date"]}
+    return waiting
 
 
 def _active_dealers(dealers: list[dict]) -> list[dict]:
@@ -226,65 +432,126 @@ def round_progress(
     }
 
 
-def derive_actions(rows: dict, config: dict, analyzed: list[dict], today: date) -> list[dict]:
+def _close_date(config: dict, current: int, today: date) -> str:
+    """Why it is time to write to a dealer who owes an answer, or "" while they can be left to it."""
+    dates = (
+        (f"round {current} is due", config["rounds"].get(f"due_{current}", "")),
+        ("the buying deadline is", config["buyer"].get("deadline", "")),
+    )
+    for what, day in dates:
+        if day and (date.fromisoformat(day) - today).days <= REMIND_WITHIN_DAYS:
+            return f"{what} {day}"
+    return ""
+
+
+def _cited(offer: dict) -> str:
+    return f"${offer['otd_number']:,.2f} {FINANCING_PHRASES[offer['financing']]}{_sold_suffix(offer)}"
+
+
+def derive_actions(
+    rows: dict, config: dict, analyzed: list[dict], today: date, vehicles: dict[str, dict]
+) -> list[dict]:
     """Next actions per dealer for the current round, then open tasks.
 
-    Each action: dealer_id, round, kind, text. Kinds: first_contact, follow_up, ask_itemized,
-    counter, final_bid, buyers_order, task.
+    Each action: dealer_id, round, kind, text. Kinds: first_contact, follow_up, set_vehicle,
+    ask_itemized, confirm_financing, confirm_quote, counter, final_bid, buyers_order, task.
+
+    While a dealer owes the next reply nothing but a counter or a new round is suggested, until the
+    round's due date or the buying deadline is close.
     """
     current = int(config["rounds"]["current"])
     actions: list[dict] = []
-    best = pick_best(analyzed, citable_only=True)
+    messages = rows["messages"]
+    standing = current_offers(analyzed)
+    best = pick_best(standing, citable_only=True)
     best_dealer = best["dealer_id"] if best else None
+    waiting = who_owes(rows["dealers"], messages)
+    close_date = _close_date(config, current, today)
     for dealer in _active_dealers(rows["dealers"]):
         did = dealer["id"]
-        msgs = [m for m in rows["messages"] if m["dealer_id"] == did]
-        out_now = [m for m in msgs if m["direction"] == "out" and m["round"] == str(current)]
-        in_now = [m for m in msgs if m["direction"] == "in" and m["round"] == str(current)]
-        offers = [o for o in rows["offers"] if o["dealer_id"] == did]
-        has_citable = any(citable_level(o, config["preferences"]) != CITABLE_NONE for o in offers)
-        focus_vehicle = next((o["vehicle_id"] for o in offers if o["vehicle_id"]), "")
-        rival = best_competing_citable({"offers": analyzed}, did, focus_vehicle) if current == 2 else None
-        channel = dealer["contact_method"] or "email"
+        mine = [m for m in messages if m["dealer_id"] == did]
+        out_now = [m for m in mine if m["direction"] == "out" and m["round"] == str(current)]
+        in_now = [m for m in mine if m["direction"] == "in" and m["round"] == str(current)]
+        offers = [o for o in standing if o["dealer_id"] == did]
+        steps = price_steps(analyzed, messages, did, vehicles)
+        unplaced = [o for o in offers if _is_itemized_total(o) and not o["vehicle_id"]]
+        since = waiting.get(did, {}).get("since", "")
+        dealer_owes = waiting.get(did, {}).get("owes") == "dealer"
+        reminder_due = dealer_owes and bool(close_date) and since != today.isoformat()
+        may_write = not dealer_owes or reminder_due
+        listed_before = len(actions)
 
-        def add(kind: str, text: str, did=did) -> None:
-            actions.append({"dealer_id": did, "round": current, "kind": kind, "text": text})
+        def add(kind: str, text: str, round_number: int = current, did=did) -> None:
+            actions.append({"dealer_id": did, "round": round_number, "kind": kind, "text": text})
+
+        for offer in unplaced:
+            add(
+                "set_vehicle",
+                f"Offer {offer['id']} does not say which vehicle it is for, so it is never compared or cited. "
+                f"Set it with `carshop set offers {offer['id']} vehicle_id=...`.",
+            )
+        for step in steps:
+            car = vehicle_name(vehicles.get(step["vehicle_id"], {"id": step["vehicle_id"]}))
+            unconfirmed = step["unconfirmed"]
+            question = (
+                f"ask whether their ${unconfirmed['otd_number']:,.2f} on the {car} depends on financing "
+                f"through them, then record payment_method on offer {unconfirmed['id']}; it is not cited until then."
+                if unconfirmed
+                else ""
+            )
+            missed = current > 2 and _was_missed(analyzed, messages, did, step["vehicle_id"])
+            if step["kind"] == "counter" and not step["done"] and (current == 2 or missed):
+                text = f"citing a written OTD on a {car} of {' and one of '.join(map(_cited, step['cite']))}."
+                text = (
+                    f"Missed in round 2 (draft it with --round 2): counter, {text}"
+                    if missed
+                    else f"Counter, {text}"
+                )
+                if question:
+                    text += f" Also {question}"
+                if len(steps) > 1:
+                    text += " They quoted more than one car, so name this one in the message you log."
+                add("counter", text, 2)
+            elif question and may_write:
+                add("confirm_financing", f"{question[0].upper()}{question[1:]} {LOG_AS_CONFIRM}")
+            elif step["kind"] == "confirm_quote" and current == 2 and not step["done"] and may_write:
+                add(
+                    "confirm_quote",
+                    f"Confirm their quote on the {car}: the VIN, the full total, no add-ons and any financing "
+                    "condition. Say when you will write again, and cite no other price. " + LOG_AS_CONFIRM,
+                )
+            elif step["kind"] == "ask_itemized" and current == 2 and may_write:
+                add("ask_itemized", f"Ask for the itemized total on the {car} again, without add-ons.")
 
         if current == 1:
-            if not out_now and not msgs:
-                add("first_contact", f"Send the round 1 request via {channel}.")
-            elif in_now or offers:
-                if not has_citable:
-                    add(
-                        "ask_itemized", "Ask for a written itemized OTD or buyer's order and every incentive."
-                    )
-            else:
-                last = max((m["date"] for m in out_now if m["date"]), default="")
-                age = _days_since(last, today)
-                if age is None or age >= FOLLOW_UP_AFTER_DAYS:
-                    add("follow_up", "No reply yet; send a follow-up asking for a written itemized OTD.")
-        elif current == 2:
-            if not out_now:
-                if rival is None:
-                    add(
-                        "ask_itemized",
-                        "No other dealer has a citable offer to counter with yet; get a written itemized OTD.",
-                    )
-                else:
-                    add(
-                        "counter",
-                        f"Counter, citing a written OTD of ${rival['otd_number']:,.2f} on a comparable vehicle."
-                        + _sold_suffix(rival),
-                    )
-            elif not in_now and _stale(out_now, today):
-                add("follow_up", "Counter sent with no reply yet; send a follow-up.")
+            has_quote = any(o["citable"] != CITABLE_NONE for o in offers) or unplaced
+            has_quote = has_quote or any(step["unconfirmed"] for step in steps)
+            if not mine and not offers:
+                add("first_contact", f"Send the round 1 request via {dealer['contact_method'] or 'email'}.")
+            elif (in_now or offers) and not has_quote and may_write:
+                add("ask_itemized", "Ask for a written itemized OTD or buyer's order and every incentive.")
+        elif current == 2 and not steps and not unplaced and may_write:
+            add(
+                "ask_itemized",
+                "No itemized price from them yet, so there is nothing to counter. "
+                "Ask for a written itemized OTD or buyer's order.",
+            )
         elif current == 3 and not out_now:
-            add("final_bid", "Request a sealed final bid with a firm deadline.")
+            add(
+                "final_bid",
+                "Ask for their best written price by a firm deadline. The totals decide which dealer to visit.",
+            )
         elif current == 4 and best_dealer == did and not in_now:
             add(
                 "buyers_order",
                 "Visit with the best written number; after the visit, get their in-store number as a buyer's order by email."
                 + _sold_suffix(best),
+            )
+        nothing_listed = len(actions) == listed_before
+        if reminder_due and nothing_listed and current < 4:
+            add(
+                "follow_up",
+                f"No reply{f' since {since}' if since else ' yet'} and {close_date}; send one follow-up.",
             )
     for task in rows["tasks"]:
         if task["status"] != "done":
@@ -300,14 +567,17 @@ def derive_actions(rows: dict, config: dict, analyzed: list[dict], today: date) 
     return actions
 
 
+def _was_missed(analyzed: list[dict], messages: list[dict], dealer_id: str, vehicle_id: str) -> bool:
+    """Whether a counter was already due when round 3 reached this dealer. A lower price that arrives
+    after their final request is a result of that round, not a counter somebody forgot."""
+    for index, m in enumerate(messages):
+        if m["dealer_id"] == dealer_id and m["direction"] == "out" and m["round"] in ("3", "4"):
+            return _step_when_sent(analyzed, messages, index, dealer_id, vehicle_id)["kind"] == "counter"
+    return True
+
+
 def _sold_suffix(offer: dict) -> str:
     return " (The car behind that number is marked sold.)" if offer.get("car_sold") else ""
-
-
-def _stale(out_msgs: list[dict], today: date) -> bool:
-    last = max((m["date"] for m in out_msgs if m["date"]), default="")
-    age = _days_since(last, today)
-    return age is None or age >= FOLLOW_UP_AFTER_DAYS
 
 
 # --- state -------------------------------------------------------------------
@@ -316,10 +586,10 @@ def _stale(out_msgs: list[dict], today: date) -> bool:
 def build_state(ws: Workspace, today: date | str | None = None) -> dict:
     """Everything the CLI and the dashboard show, as plain JSON-serializable data.
 
-    Keys: today, config, vehicles, dealers, offers (analyzed, each with car_id and car_sold),
+    Keys: today, config, vehicles, dealers, offers (analyzed, each with car_id, car_sold and superseded),
     trade_offers, messages, tasks,
     best {overall, overall_citable, by_vehicle; all three are citable offers only}, trade {best, net_cost_best_offer},
-    round {current, due, complete, overdue, awaiting_dealers}, actions, incentive_names.
+    round {current, due, complete, overdue, awaiting_dealers}, waiting (see who_owes), actions, incentive_names.
     """
     now = _today(today)
     config = ws.read_config()
@@ -333,10 +603,14 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
     for o in analyzed:
         o["car_id"] = car_id(o["vin"])
         o["car_sold"] = o["car_id"] in sold
-    best_citable = pick_best(analyzed, citable_only=True)
+    standing = current_offers(analyzed)
+    standing_ids = {o["id"] for o in standing}
+    for o in analyzed:
+        o["superseded"] = o["id"] not in standing_ids
+    best_citable = pick_best(standing, citable_only=True)
     by_vehicle = {}
     for vid in vehicles:
-        winner = pick_best([o for o in analyzed if o["vehicle_id"] == vid], citable_only=True)
+        winner = pick_best([o for o in standing if o["vehicle_id"] == vid], citable_only=True)
         by_vehicle[vid] = winner["id"] if winner else None
     trade = best_trade(rows["trade_offers"], now)
     current = int(config["rounds"]["current"])
@@ -362,16 +636,10 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
             "net_cost_best_offer": net_cost(best_citable["otd_number"], trade) if best_citable else None,
         },
         "round": progress,
-        "actions": derive_actions(rows, config, analyzed, now),
+        "waiting": who_owes(rows["dealers"], rows["messages"]),
+        "actions": derive_actions(rows, config, analyzed, now, vehicles),
         "incentive_names": list(INCENTIVES),
     }
-
-
-def best_competing_citable(state: dict, dealer_id: str, vehicle_id: str = "") -> dict | None:
-    """Best citable offer from any other dealer, preferring the same vehicle when it has one."""
-    others = [o for o in state["offers"] if o["dealer_id"] != dealer_id and o["citable"] != CITABLE_NONE]
-    same = [o for o in others if vehicle_id and o["vehicle_id"] == vehicle_id]
-    return pick_best(same) or pick_best(others)
 
 
 # --- line-item checker -------------------------------------------------------
@@ -585,6 +853,11 @@ def _is_worse(row: dict, quoted: dict | None) -> bool:
     return _signed(row["category"], row["amount"]) > before + 0.005
 
 
+def can_show_beat(beat: float | None, their_price: float | None) -> bool:
+    """Whether the price to beat may be on a page or sheet the salesperson can see."""
+    return beat is not None and (their_price is None or beat <= their_price + 0.005)
+
+
 def visit_verdict(
     offer: dict | None,
     paperwork: list,
@@ -604,7 +877,8 @@ def visit_verdict(
 ) -> dict:
     """Sign, counter, your call or leave, and the one line to say about it.
 
-    `offer` is the written quote and `beat` the best competing written price. `paperwork` rows are
+    `offer` is the written quote and `beat` the lowest competing written price on the same car that
+    does not depend on financing. `paperwork` rows are
     what the buyer has confirmed on the dealer's paper. A quote that is only a total has no lines to
     confirm: the buyer copies them in, says `every_line`, and once they reach the total the caller
     gets them back as `adopted` and passes them as `own_quote` from then on.
@@ -613,7 +887,8 @@ def visit_verdict(
     moved, so it is judged like a total-only quote and `offer` stays the written quote until the
     copied lines reach it.
 
-    The salesperson may read the result, so no wording in it names or hints at target or walk-away.
+    The salesperson may read the result, so no wording in it names or hints at target or walk-away, or
+    says that theirs is the lowest price.
     """
     rows = _paperwork_rows(paperwork)
     written = new_total if new_total is not None else quote_total(offer)
@@ -669,7 +944,15 @@ def visit_verdict(
         confirmed = [q for r, q in zip(rows, pairs, strict=True) if q and r["amount"] is not None]
         unchecked = len(quote) - len(confirmed)
 
-    push_line = words["push_no_rival"] if beat is None else words["push"].format(beat=dollars(beat))
+    latest_price = spoken if spoken is not None else total
+    # A higher price would tell the salesperson that theirs is the lowest, so the page leaves it to
+    # the limits window.
+    beat_on_screen = beat if can_show_beat(beat, latest_price) else None
+    push_line = (
+        words["push_no_rival"]
+        if beat_on_screen is None
+        else words["push"].format(beat=dollars(beat_on_screen))
+    )
 
     def sold_note(code: str) -> str:
         """For the limits window only, so it names no dealer and no limit."""
@@ -687,6 +970,7 @@ def visit_verdict(
             "why": why,
             "line": line,
             "push_line": push_line,
+            "beat_on_screen": beat_on_screen,
             "bad_rows": bad_rows,
             "unchecked": unchecked,
             "itemized": quote is not None,
@@ -695,7 +979,7 @@ def visit_verdict(
             "adopted": adopted,
             "total": total,
             "limits": {
-                "latest": spoken if spoken is not None else total,
+                "latest": latest_price,
                 "latest_kind": "spoken"
                 if spoken is not None
                 else "quoted"
@@ -718,7 +1002,6 @@ def visit_verdict(
         why = f"Their lines add up to {dollars(listed - written)} more than {compared}."
         line = words["over_total" if new_total is None else "over_new_total"]
         return verdict("over_total", "counter", "DON'T SIGN", why, line)
-    latest_price = spoken if spoken is not None else total
     if walk_away is not None and latest_price is not None and latest_price > walk_away + 0.005:
         return verdict("too_high", "leave", "LEAVE", "This price is too high.", words["too_high"])
     if bad_rows:
@@ -778,8 +1061,7 @@ def visit_verdict(
         why = "They didn't beat the other written price."
         return verdict("no_beat", "leave", "LEAVE", why, words["email_it"])
     if target is None or total > target + 0.005:
-        compared = "There's no other price to compare." if beat is None else "It beats the other price."
-        return verdict("your_call", "call", "YOUR CALL", f"{compared} Look at my limits.", words["think"])
+        return verdict("your_call", "call", "YOUR CALL", "Look at my limits.", words["think"])
     if new_sheet:
         why = "Every line adds up to their new total and the price is right."
         return verdict("sign", "sign", "OK TO SIGN", why, words["sign_new_sheet"])
@@ -814,7 +1096,7 @@ def offer_fields(lines: list[dict]) -> dict:
 
 
 def visit_vehicle(state: dict, dealer: dict, offer: dict | None) -> dict | None:
-    """The quoted vehicle; with no quote, one of the dealer's make, else the first configured."""
+    """The quoted vehicle; with no quote, one of the make in the dealer's name, else the first configured."""
     if offer is not None:
         quoted = next((v for v in state["vehicles"] if v["id"] == offer.get("vehicle_id")), None)
         if quoted:
@@ -851,7 +1133,7 @@ def visit_decision(ws: Workspace, dealer_id: str, request: dict, words: dict[str
         return value
 
     vehicle = visit_vehicle(state, dealer, offer) or {}
-    rival = best_competing_citable(state, dealer_id, vehicle.get("id", ""))
+    rival = competing_prices(state["offers"], dealer_id, vehicle.get("id", ""))["without"]
     result = visit_verdict(
         offer,
         paperwork,

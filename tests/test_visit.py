@@ -118,7 +118,7 @@ class VerdictTests(unittest.TestCase):
     def test_beats_the_price_but_misses_the_target(self):
         result = judge(same(), pushed=True)
         self.assert_code(result, "your_call", "YOUR CALL")
-        self.assertEqual(result["why"], "It beats the other price. Look at my limits.")
+        self.assertEqual(result["why"], "Look at my limits.")
 
     def test_push_once_before_judging_a_price_that_does_not_beat(self):
         for beat in (31640, 31890):
@@ -361,7 +361,7 @@ class CheatsheetTests(unittest.TestCase):
             {"sale_price": "29920", "tax": "2075", "fees": "Doc fee:395", "incentives": "Rebate:500"},
         )
         self.ws.update_row("offers", "o3", {"add_ons": ""})
-        self.ws.update_row("offers", "o3", {"otd": "31640"})
+        self.ws.update_row("offers", "o3", {"otd": "31640", "vehicle_id": "sportage"})
         sheet = self.brief()["cheatsheet"]
         self.assertEqual(sheet["beat"], "$31,640")
         self.assertEqual(sheet["lines"][-1], {"label": "Rebate", "amount": "-$500"})

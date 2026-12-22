@@ -6,9 +6,15 @@ import re
 from datetime import date
 
 from carshop import analysis
-from carshop.workspace import Workspace
+from carshop.schema import ValidationError
+from carshop.workspace import CONFIRM_TEMPLATE, WEB_FORM_TEMPLATE, Workspace
 
 NO_CITABLE = "(no citable offer yet)"
+
+_DEALER_FACING_CONDITION = {
+    "without": "that price doesn't depend on financing through the dealer",
+    "with": "that price depends on financing through the dealer",
+}
 
 
 def fill_template(template: str, values: dict[str, str]) -> str:
@@ -16,69 +22,155 @@ def fill_template(template: str, values: dict[str, str]) -> str:
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), template)
 
 
-def draft_context(
-    ws: Workspace, dealer_id: str, round_number: int | None = None, today: date | str | None = None
-) -> dict:
-    """What Claude needs to write the next message to one dealer.
+def _price(offer: dict) -> str:
+    """The number with its condition, for templates that print it alone."""
+    condition = " (with financing through the dealer)" if offer["financing"] == "with" else ""
+    return f"${offer['otd_number']:,.2f}{condition}"
 
-    Keys: dealer, round, contact (first contact, full name), offers (this dealer's, analyzed),
-    best_competing (otd number and the phrase 'comparable vehicle', never the rival dealer's name)
-    or None, messages, warnings, values (the placeholder values), template (raw), draft (template
-    filled in).
+
+def _cited_offers(cite: list[dict], vehicle: str) -> str:
+    """The sentences that cite one or two prices on the same car, each with its financing condition."""
+    if not cite:
+        return NO_CITABLE
+    sentences = [
+        f"I'm holding a written, itemized out-the-door offer of ${cite[0]['otd_number']:,.2f} on a {vehicle}, "
+        f"and {_DEALER_FACING_CONDITION[cite[0]['financing']]}."
+    ]
+    sentences += [
+        f"I also have one of ${offer['otd_number']:,.2f} on the same model and trim, "
+        f"but {_DEALER_FACING_CONDITION[offer['financing']]}."
+        for offer in cite[1:]
+    ]
+    return " ".join(sentences)
+
+
+def _focus_step(steps: list[dict]) -> dict | None:
+    """The car a round 2 message is about: a counter still to send, else anything else to send."""
+    waiting = [s for s in steps if not s["done"]]
+    counters = [s for s in waiting if s["kind"] == "counter"]
+    return next(iter(counters or waiting or steps), None)
+
+
+def _best_written_on_car(offers: list[dict], dealer_id: str, vehicle_id: str) -> list[dict]:
+    """The lowest written price on the car the buyer visited for, which may be that dealer's own."""
+    held = analysis.competing_prices(offers, dealer_id, vehicle_id)
+    for condition in ("without", "with"):
+        own = [
+            o
+            for o in analysis.current_offers(offers)
+            if o["dealer_id"] == dealer_id
+            and vehicle_id
+            and o["vehicle_id"] == vehicle_id
+            and o["financing"] == condition
+        ]
+        best = analysis.pick_best([*own, *filter(None, [held[condition]])], citable_only=True)
+        if best:
+            return [best]
+    return []
+
+
+def draft_context(
+    ws: Workspace,
+    dealer_id: str,
+    round_number: int | None = None,
+    today: date | str | None = None,
+    vehicle_id: str = "",
+) -> dict:
+    """What Claude needs to write the next message to one dealer about one car.
+
+    The car is `vehicle_id`, else the quoted one that still needs a round 2 message, else the first
+    one quoted. Keys: dealer, round, step (what round 2 calls for, see analysis.price_step), contact
+    (first contact, full name), offers (this dealer's, analyzed), cite (up to two prices, each {otd,
+    description, financing, citable, sold}, never the rival dealer's name), best_competing (the first
+    of them or None), messages, warnings, values (the placeholder values), template (raw), draft
+    (template filled in), web_form (the short form text, round 1 only).
     """
     state = analysis.build_state(ws, today)
     dealer = next((d for d in state["dealers"] if d["id"] == dealer_id), None)
     if dealer is None:
         raise KeyError(dealer_id)
     config = state["config"]
-    offers = [o for o in state["offers"] if o["dealer_id"] == dealer_id]
-    focus_vehicle = next((o["vehicle_id"] for o in offers if o["vehicle_id"]), "")
-    current = round_number or int(config["rounds"]["current"])
-    if current == 4:
-        # The visit round cites the best written number, which may be this dealer's own.
-        best_id = state["best"]["overall"]
-        rival = next((o for o in state["offers"] if o["id"] == best_id), None)
-    else:
-        rival = analysis.best_competing_citable(state, dealer_id, focus_vehicle)
     vehicles = {v["id"]: v for v in state["vehicles"]}
-    vehicle = vehicles.get(focus_vehicle) or (state["vehicles"][0] if state["vehicles"] else None)
-    vehicle_name = (
-        " ".join(str(vehicle[k]) for k in ("year", "make", "model", "trim") if vehicle[k]) if vehicle else ""
-    )
+    if vehicle_id and vehicle_id not in vehicles:
+        raise ValidationError([f"no vehicle {vehicle_id!r}"])
+    offers = [o for o in state["offers"] if o["dealer_id"] == dealer_id]
+    current = round_number or int(config["rounds"]["current"])
+
+    steps = analysis.price_steps(state["offers"], state["messages"], dealer_id, vehicles)
+    focus = vehicle_id
+    if not focus and current == 2 and steps:
+        focus = _focus_step(steps)["vehicle_id"]
+    if not focus and current == 4:
+        focus = (analysis.default_quote(offers) or {}).get("vehicle_id", "")
+    focus = focus or next((o["vehicle_id"] for o in offers if o["vehicle_id"]), "")
+    step = analysis.price_step(state["offers"], dealer_id, focus)
+    # The visit round cites the best written number on the car, which may be this dealer's own.
+    cite = _best_written_on_car(state["offers"], dealer_id, focus) if current == 4 else step["cite"]
+    vehicle = vehicles.get(focus) or analysis.visit_vehicle(state, dealer, None)
+    vehicle_name = analysis.vehicle_name(vehicle)
+
+    confirming = current == 2 and step["kind"] in ("confirm_quote", "confirm_financing")
+    template = ws.read_template(CONFIRM_TEMPLATE if confirming else current)
+    due = config["rounds"].get(f"due_{current}", "")
     warnings = []
-    if current in (2, 4) and rival is None:
+    if confirming:
+        warnings.append("Cite no other price to this dealer, and do not say where their price stands.")
+    elif current in (2, 4) and not cite:
         warnings.append("No citable competing offer exists; do not cite any number.")
-    if rival and rival["car_sold"]:
-        warnings.append(f"${rival['otd_number']:,.2f}: {analysis.SOLD_WARNING}")
+    warnings += [f"${o['otd_number']:,.2f}: {analysis.SOLD_WARNING}" for o in cite if o["car_sold"]]
+    if step["unconfirmed"]:
+        warnings.append(
+            f"Their ${step['unconfirmed']['otd_number']:,.2f} does not say whether it depends on financing "
+            "through them; ask, and do not cite it to anyone until they answer."
+        )
+    if "{{deadline}}" in template and (not due or due < state["today"]):
+        problem = f"has passed ({due})" if due else "is not set"
+        warnings.append(f"The round {current} due date {problem}; set rounds.due_{current} before sending.")
+    others = [s["vehicle_id"] for s in steps if s["vehicle_id"] != focus]
+    if others:
+        warnings.append(
+            f"This is about the {vehicle_name} only. They also quoted {', '.join(others)}; "
+            "write about that separately with --vehicle."
+        )
+
     contact = dealer["contacts"].split(";")[0].strip()
+    own = step["own"]
     values = {
         "first_name": config["buyer"]["first_name"],
         "from_email": config["buyer"]["from_email"],
         "dealer_name": dealer["name"],
         "contact_name": (contact.split()[0] if contact else "there"),
         "vehicle": vehicle_name,
-        "best_otd": f"${rival['otd_number']:,.2f}" if rival else NO_CITABLE,
-        "deadline": config["rounds"].get(f"due_{current}", ""),
+        "best_otd": _price(cite[0]) if cite else NO_CITABLE,
+        "cited_offers": _cited_offers(cite, vehicle_name),
     }
-    template = ws.read_template(current)
+    if due:
+        values["deadline"] = due
+    if own:
+        values["their_otd"] = f"${own['otd_number']:,.2f}"
+        values["their_car"] = f"VIN {own['vin']}" if own["vin"] else "the car you quoted (and its VIN)"
+    cited = [
+        {
+            "otd": o["otd_number"],
+            "description": vehicle_name,
+            "financing": o["financing"],
+            "citable": o["citable"],
+            "sold": o["car_sold"],
+        }
+        for o in cite
+    ]
     return {
         "dealer": dealer,
         "round": current,
+        "step": step["kind"],
         "offers": offers,
-        "best_competing": (
-            {
-                "otd": rival["otd_number"],
-                "description": "comparable vehicle",
-                "citable": rival["citable"],
-                "sold": rival["car_sold"],
-            }
-            if rival
-            else None
-        ),
+        "cite": cited,
+        "best_competing": cited[0] if cited else None,
         "messages": [m for m in state["messages"] if m["dealer_id"] == dealer_id],
         "warnings": warnings,
         "contact": contact,
         "values": values,
         "template": template,
         "draft": fill_template(template, values),
+        "web_form": fill_template(ws.read_template(WEB_FORM_TEMPLATE), values) if current == 1 else "",
     }

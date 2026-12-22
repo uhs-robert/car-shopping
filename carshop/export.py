@@ -58,7 +58,8 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
 
     Keys: dealer, vehicles (with target/walk-away), offers (this dealer's, analyzed, each with its
     lines, itemized, quote_total and is_written_quote), quote_id (the written quote to check against, or ""),
-    best_competing {otd, vehicle_id, citable} or None, incentives (checklist), messages,
+    best_competing {otd, vehicle_id, citable, sold, on_screen} or None (the lowest price on the same car
+    that needs no financing; on_screen is false when it is above their quote), incentives (checklist), messages,
     trade {best, net_cost_best_offer}, tactics, phone_scripts, visit_lines, visit_replies,
     cheatsheet (see build_cheatsheet).
     """
@@ -81,7 +82,7 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
     vehicles = [v for v in state["vehicles"] if not vehicle_ids or v["id"] in vehicle_ids]
     quote = analysis.default_quote(offers)
     vehicle = analysis.visit_vehicle(state, dealer, quote)
-    rival = analysis.best_competing_citable(state, dealer_id, (vehicle or {}).get("id", ""))
+    rival = analysis.competing_prices(state["offers"], dealer_id, (vehicle or {}).get("id", ""))["without"]
     data = load_tactics_data()
     return {
         "today": state["today"],
@@ -95,6 +96,7 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
                 "vehicle_id": rival["vehicle_id"],
                 "citable": rival["citable"],
                 "sold": rival["car_sold"],
+                "on_screen": analysis.can_show_beat(rival["otd_number"], analysis.quote_total(quote)),
             }
             if rival
             else None
@@ -127,7 +129,8 @@ def build_cheatsheet(
 ) -> dict:
     """The one-page desk sheet as ready-made text, so paper and terminal say the same thing.
 
-    Target and walk-away are apart under `limits`: the printed page puts them below a fold.
+    Target and walk-away are apart under `limits`: the printed page puts them below a fold. A price to
+    beat that is above their quote goes there too, since it would tell them that theirs is the lowest.
     """
     words = data["visit_lines"]
     vehicle = vehicle or {}
@@ -156,14 +159,19 @@ def build_cheatsheet(
     else:
         call_note = f"Beats {analysis.dollars(beat)} but over my target: my call."
     vin = (quote or {}).get("vin", "")
-    beats = "The price is on paper" if beat is None else f"It beats {analysis.dollars(beat)}, on paper"
-    refusals = ["They won't fix a line", *([] if beat is None else ["won't beat it"])]
+    shown_beat = beat if analysis.can_show_beat(beat, total) else None
+    beats = (
+        "The price is on paper"
+        if shown_beat is None
+        else f"It beats {analysis.dollars(shown_beat)}, on paper"
+    )
+    refusals = ["They won't fix a line", *([] if shown_beat is None else ["won't beat it"])]
     return {
         "dealer": dealer["name"],
         "car": " ".join(str(vehicle[k]) for k in ("year", "model", "trim") if vehicle.get(k)),
         "vin_end": vin[-6:],
         "quote": money(total, "None yet"),
-        "beat": money(beat, "None yet"),
+        "beat": money(shown_beat, "None yet" if beat is None else "See my limits"),
         "lines": lines,
         "total": money(total, ""),
         "steps": [
@@ -173,8 +181,8 @@ def build_cheatsheet(
             {
                 "title": "Push once, then stay quiet",
                 "say": words["push_no_rival"]
-                if beat is None
-                else words["push"].format(beat=analysis.dollars(beat)),
+                if shown_beat is None
+                else words["push"].format(beat=analysis.dollars(shown_beat)),
             },
         ],
         "replies": [{"they": r["they"], "say": r["say"]} for r in data["visit_replies"] if r["first"]],
@@ -186,6 +194,7 @@ def build_cheatsheet(
             "note": call_note,
             "target": money(target, "not set"),
             "walk_away": money(walk_away, "not set"),
+            "beat": "" if beat == shown_beat else money(beat, ""),
             # Below the fold with the limits: the salesperson sees the top of the sheet.
             "sold_note": "The other car has been sold." if beat_sold else "",
         },
@@ -223,7 +232,8 @@ def render_brief_text(brief: dict) -> str:
         "",
         "---- fold back at the desk: my limits ----",
         limits["note"],
-        f"Target {limits['target']}    Leave above {limits['walk_away']}",
+        f"Target {limits['target']}    Leave above {limits['walk_away']}"
+        + (f"    Price to beat {limits['beat']}" if limits["beat"] else ""),
         *([limits["sold_note"]] if limits["sold_note"] else []),
     ]
     return "\n".join(lines) + "\n"
