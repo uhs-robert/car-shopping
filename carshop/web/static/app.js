@@ -188,7 +188,10 @@ function board_table(table) {
   return `<div class="table_wrap"><table class="offer_table"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>${bodies.join("")}</table></div>`;
 }
 
-const unpriced_quote = (o) => price_button(o.id, o.advertised_price ? `advertised ${money(o.advertised_price)}` : "quote with no total");
+function unpriced_quote(o) {
+  const price = price_button(o.id, o.advertised_price ? `advertised ${money(o.advertised_price)}` : "quote with no total");
+  return o.vehicle_id ? `${price} <span class="small muted">${esc(vehicle_label(o.vehicle_id))}</span>` : price;
+}
 
 function unpriced_html(entries) {
   if (!entries.length) return "";
@@ -288,6 +291,7 @@ const views = {
 
   actions() {
     return `<h1>Next actions</h1>${actions_table(state.actions)}
+    ${state.holds.map((h) => `<p>${esc(dealer_name(h.dealer_id))}: on hold until ${esc(h.until)}; no message suggested</p>`).join("")}
     ${state.guessed_counters.map((g) => `<p class="muted">${esc(dealer_name(g.dealer_id))} counts as countered by a guess from message ${esc(g.message_id)}. Set its purpose on the Messages page to be sure.</p>`).join("")}
     ${waiting_html()}
     <h2>Tasks</h2><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="tasks">Add task</button></div>

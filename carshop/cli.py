@@ -68,6 +68,8 @@ def cmd_status(args) -> int:
             print(f"        ! {o['msrp_note']}")
         if o["car_sold"]:
             print(f"        ! {analysis.SOLD_WARNING}")
+        if o["expired"]:
+            print(f"        ! Expired {o['expiry']}")
         if o["outdated_by"]:
             print("        ! A newer total from this dealer is higher, so it is not cited.")
         elif o["superseded"]:
@@ -83,6 +85,7 @@ def cmd_status(args) -> int:
             f"\nBest trade/private value {_money(analysis.to_number(trade['best']['amount']))}; net cost of best offer {_money(trade['net_cost_best_offer'])}"
         )
     _print_waiting(state)
+    _print_holds(state)
     print(f"\n{len(state['actions'])} next action(s); run `carshop next`.")
     return 0
 
@@ -97,6 +100,12 @@ def _print_waiting(state: dict) -> None:
             print(f"  {name} since {since or 'an undated message'}")
 
 
+def _print_holds(state: dict) -> None:
+    dealers = {d["id"]: d["name"] for d in state["dealers"]}
+    for hold in state["holds"]:
+        print(f"{dealers[hold['dealer_id']]}: on hold until {hold['until']}; no message suggested")
+
+
 def cmd_next(args) -> int:
     state = analysis.build_state(_workspace(args))
     dealers = {d["id"]: d["name"] for d in state["dealers"]}
@@ -105,6 +114,7 @@ def cmd_next(args) -> int:
     for a in state["actions"]:
         who = dealers.get(a["dealer_id"], a["dealer_id"] or "-")
         print(f"[round {a['round']}] {who}: {a['text']}")
+    _print_holds(state)
     for guess in state["guessed_counters"]:
         print(
             f"{dealers[guess['dealer_id']]} counts as countered by a guess from message {guess['message_id']}; "

@@ -261,12 +261,43 @@ def _is_written_total(offer: dict) -> bool:
     return offer["otd_number"] is not None and not offer["otd_kind"]
 
 
+def _surely_same_terms(total: dict, quote: dict, raises: list[dict]) -> bool:
+    """Whether a lower total is certainly about the car and financing condition of a quote that
+    `raises` outdated, so that the quote may be cited again."""
+    car = car_id(quote["vin"])
+    return bool(
+        quote["financing"]
+        and total["financing"] == quote["financing"]
+        and total["vehicle_id"] == quote["vehicle_id"]
+        and car_id(total["vin"]) == car
+        and all(car_id(r["vin"]) in ("", car) for r in raises)
+    )
+
+
+def _outdating_total(quote: dict, later_totals: list[dict]) -> dict | None:
+    """The latest higher written total still in the way of citing an itemized quote, if any."""
+    # Of a choice of APRs only the cheapest says where the dealer's price went.
+    totals = [
+        t
+        for t in later_totals
+        if not any(_offered_together(o, t) and o["otd_number"] < t["otd_number"] for o in later_totals)
+    ]
+    raises: list[dict] = []
+    for total in totals:
+        if total["otd_number"] > quote["otd_number"]:
+            raises.append(total)
+        elif _surely_same_terms(total, quote, raises):
+            raises = []
+    return raises[-1] if raises else None
+
+
 def _replacements(analyzed: list[dict]) -> tuple[set[str], dict[str, str]]:
     """(ids of the quotes that no longer stand, {itemized quote id: id of the newer higher written total
     that took its place}).
 
-    An itemized quote gives way to a later itemized one, and to a written total only when the dealer's
-    latest one is higher: a lower total is not yet a quote to cite, so the itemized price stays citable.
+    An itemized quote gives way to a later itemized one, and to a later higher written total. A lower
+    total is not yet a quote to cite, so the itemized price stays citable, and becomes citable again
+    after a higher one only when the lower total is surely about the same thing.
     Any other quote gives way to any later priced one."""
     replaced: set[str] = set()
     outdated: dict[str, str] = {}
@@ -286,15 +317,10 @@ def _replacements(analyzed: list[dict]) -> tuple[set[str], dict[str, str]]:
                 if any(n["otd_number"] is not None for n in later):
                     replaced.add(old["id"])
                 continue
-            totals = [n for n in later if _is_written_total(n)]
-            if not totals:
-                continue
-            latest = totals[-1]
-            choices = [latest, *(t for t in totals if _offered_together(t, latest))]
-            newest = min(choices, key=lambda o: o["otd_number"])
-            if newest["otd_number"] > old["otd_number"]:
+            raised = _outdating_total(old, [n for n in later if _is_written_total(n)])
+            if raised:
                 replaced.add(old["id"])
-                outdated[old["id"]] = newest["id"]
+                outdated[old["id"]] = raised["id"]
     return replaced, outdated
 
 
@@ -600,7 +626,20 @@ def derive_actions(
         may_write = not dealer_owes or opens_round_two or reminder_due
         listed_before = len(actions)
         held = on_hold(dealer, today)
-        has_outdated_quote = any(o["dealer_id"] == did and o["outdated_by"] for o in analyzed)
+        # Cars whose raised price has no itemized quote on the same terms left to work from.
+        unquoted = list(
+            dict.fromkeys(
+                o["vehicle_id"]
+                for o in analyzed
+                if o["dealer_id"] == did
+                and o["outdated_by"]
+                and not any(
+                    _is_itemized_total(s)
+                    and (s["vehicle_id"], s["financing"]) == (o["vehicle_id"], o["financing"])
+                    for s in offers
+                )
+            )
+        )
 
         def add(kind: str, text: str, round_number: int = current, did=did, held=held) -> None:
             # Naming the vehicle of an offer is bookkeeping, so it is not held back.
@@ -614,6 +653,14 @@ def derive_actions(
                 f"Offer {offer['id']} does not say which vehicle it is for, so it is never compared or cited. "
                 f"Set it with `carshop set offers {offer['id']} vehicle_id=...`.",
             )
+        if may_write:
+            for vehicle_id in unquoted:
+                car = vehicle_name(vehicles.get(vehicle_id, {"id": vehicle_id})) or "car"
+                add(
+                    "ask_itemized",
+                    f"Their newer total on the {car} is higher than their itemized price, which is no "
+                    "longer cited. Ask for the new total itemized.",
+                )
         for step in steps:
             car = vehicle_name(vehicles.get(step["vehicle_id"], {"id": step["vehicle_id"]}))
             unconfirmed = step["unconfirmed"]
@@ -645,7 +692,12 @@ def derive_actions(
                     f"Confirm their quote on the {car}: the VIN, the full total, no add-ons and any financing "
                     "condition. Say when you will write again, and cite no other price. " + LOG_AS_CONFIRM,
                 )
-            elif step["kind"] == "ask_itemized" and current == 2 and may_write:
+            elif (
+                step["kind"] == "ask_itemized"
+                and current == 2
+                and may_write
+                and step["vehicle_id"] not in unquoted
+            ):
                 add("ask_itemized", f"Ask for the itemized total on the {car} again, without add-ons.")
 
         if current == 1:
@@ -653,15 +705,12 @@ def derive_actions(
             has_quote = has_quote or any(step["unconfirmed"] for step in steps)
             if not mine and not offers:
                 add("first_contact", f"Send the round 1 request via {dealer['contact_method'] or 'email'}.")
-            elif (in_now or offers) and not has_quote and may_write:
+            elif (in_now or offers) and not has_quote and may_write and not unquoted:
                 add("ask_itemized", "Ask for a written itemized OTD or buyer's order and every incentive.")
-        elif current == 2 and not steps and not unplaced and may_write:
+        elif current == 2 and not steps and not unplaced and may_write and not unquoted:
             add(
                 "ask_itemized",
-                "Their newer total is higher than their itemized price, which is no longer cited. "
-                "Ask for the new total itemized."
-                if has_outdated_quote
-                else "No itemized price from them yet, so there is nothing to counter. "
+                "No itemized price from them yet, so there is nothing to counter. "
                 "Ask for a written itemized OTD or buyer's order.",
             )
         elif current == 3 and not out_now:
@@ -716,7 +765,7 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
     """Everything the CLI and the dashboard show, as plain JSON-serializable data.
 
     Keys: today, config, vehicles, dealers (each with on_hold), offers (analyzed, each with car_id,
-    car_sold, superseded, outdated_by and expired), board (see offer_board), trade_offers, messages, tasks,
+    car_sold, superseded, outdated_by and expired), board (see offer_board), holds, trade_offers, messages, tasks,
     best {overall, overall_citable, by_vehicle; all three are citable offers only}, trade {best, net_cost_best_offer},
     round {current, due, complete, overdue, awaiting_dealers}, waiting (see who_owes),
     guessed_counters, actions, incentive_names.
@@ -772,6 +821,9 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
         },
         "round": progress,
         "waiting": waiting,
+        "holds": [
+            {"dealer_id": d["id"], "until": d["hold_until"]} for d in _active_dealers(dealers) if d["on_hold"]
+        ],
         "guessed_counters": guessed_counters(analyzed, rows["messages"], rows["dealers"], vehicles)
         if current > 1
         else [],
@@ -854,7 +906,9 @@ def _board_line(quotes: list[dict], vehicle: dict | None, preferences: dict) -> 
         for condition in _CONDITIONS
     }
     leading = [(c, cell[0]) for c, cell in cells.items() if cell and not cell[0]["outdated"]]
-    lowest = min(leading, key=lambda pair: pair[1]["otd"], default=None)
+    # A spoken or advertised price ranks the line only when no column holds anything better.
+    firm = [pair for pair in leading if pair[1]["solid"] not in ("estimate", "advertised")]
+    lowest = min(firm or leading, key=lambda pair: pair[1]["otd"], default=None)
     price = lowest[1]["otd"] if lowest else None
     target = to_number((vehicle or {}).get("target_otd"))
     return {
@@ -899,7 +953,8 @@ def offer_board(
     {tables: [{vehicle_id, has_unconfirmed, rows: [{dealer_id, price, lines: [see _board_line],
     reply: {owes, since} or None, hold_until}]}], unpriced: [{dealer_id, offer_ids}],
     history: [offer id]}. Tables follow vehicle rank, with offers naming no vehicle last; rows go
-    lowest price first. `history` is every offer shown in neither place.
+    lowest price first. `unpriced` is the dealers with no price and every standing offer with no
+    total; `history` is the replaced offers shown in neither place.
     """
     outdating = {o["outdated_by"] for o in analyzed} - {""}
     shown = [
@@ -948,11 +1003,15 @@ def offer_board(
         )
 
     priced = {o["dealer_id"] for o in shown}
-    unpriced = [
-        {"dealer_id": d["id"], "offer_ids": [o["id"] for o in analyzed if o["dealer_id"] == d["id"]]}
-        for d in dealers
-        if d["id"] not in priced
-    ]
+    unpriced = []
+    for dealer in dealers:
+        offer_ids = [
+            o["id"]
+            for o in analyzed
+            if o["dealer_id"] == dealer["id"] and o["otd_number"] is None and not o["superseded"]
+        ]
+        if offer_ids or dealer["id"] not in priced:
+            unpriced.append({"dealer_id": dealer["id"], "offer_ids": offer_ids})
     listed = {o["id"] for o in shown} | {i for entry in unpriced for i in entry["offer_ids"]}
     history = _in_log_order([o for o in analyzed if o["id"] not in listed], "date", "round")
     return {"tables": tables, "unpriced": unpriced, "history": [o["id"] for o in reversed(history)]}
