@@ -39,9 +39,9 @@ Evidence: moderate for keeping rival prices out of sight and for asking everyone
 
 ## When a dealer asks to see the quote
 
-The request can be honest (a manager wants proof) or a way to avoid giving a number. The steps in the skill suit both, since each one asks for the dealer's own total before it gives anything more. A total marked "subject to seeing the competing quote" takes away the honest objection: they risk nothing by naming it.
+The request can be honest (a manager wants proof) or a way to avoid giving a number. The steps in the skill suit both, since each one asks for the dealer's own total before it gives anything more. A total marked "subject to seeing the competing quote" takes away the honest objection: they risk nothing by naming it. The mark can only come off once they have seen the quote, so the dealer the buyer chooses sees a copy before signing and then sends the total again without the mark, before the visit. Make that promise only if the buyer will keep it.
 
-A copy comes last because it shows exactly how little they have to beat. Even a small beat is still worth having, since it becomes the new number for everyone else, and that is why it is traded for a written promise and not given away.
+For a dealer that refuses to give any total, a copy comes last because it shows exactly how little they have to beat. Even a small beat is still worth having, since it becomes the new number for everyone else, and that is why it is traded for a written promise and not given away.
 
 Before a copy goes out, black out the dealer's name and logo, people, contact details, the VIN, the stock number, and any separate dealer fee whose name or amount could identify them. Cover the buyer's own address and phone too. Send a flattened image, not a PDF with boxes drawn over live text, and give it a neutral file name with its metadata removed.
 
