@@ -29,7 +29,10 @@ INTEREST = ("favorite", "ruled_out")
 SPEC_SOURCES = ("brochure", "magazine", "listing", "dealer", "sticker", "owner")
 # The value of a model-wide fact that differs from car to car, so no car may inherit it.
 VARIES = "varies"
-PICTURE_VIEWS = ("exterior", "interior", "listing")
+# A maker's photo must never pass for the actual car, so a car and a model take different views.
+CAR_PICTURE_VIEWS = ("listing",)
+MODEL_PICTURE_VIEWS = ("exterior", "interior")
+PICTURE_VIEWS = MODEL_PICTURE_VIEWS + CAR_PICTURE_VIEWS
 PICTURE_TYPES = ("jpg", "png", "webp")
 MAX_PICTURE_BYTES = 5 * 1024 * 1024
 # Per car or per model.
@@ -414,13 +417,24 @@ def _check_offer_fields(clean: dict[str, str], errors: list[str]) -> None:
 
 
 def _check_picture_fields(clean: dict[str, str], errors: list[str]) -> None:
+    view = clean["view"]
     if bool(clean["vehicle_id"]) == bool(clean["vin"]):
         errors.append("a picture is of one model (vehicle_id) or one car (vin): set exactly one")
+    elif view in PICTURE_VIEWS:
+        subject, allowed = (
+            ("a car (vin)", CAR_PICTURE_VIEWS)
+            if clean["vin"]
+            else ("a model (vehicle_id)", MODEL_PICTURE_VIEWS)
+        )
+        if view not in allowed:
+            errors.append(f"{subject} takes {' or '.join(allowed)} pictures, not {view}")
     if clean["file"] and not PICTURE_FILE_RE.fullmatch(clean["file"]):
         errors.append(f"file must be a name the tool made, like p1.jpg, got {clean['file']!r}")
     clean["credit"] = " ".join(clean["credit"].split())
     if len(clean["credit"]) > MAX_SPEC_TEXT:
         errors.append(f"credit must be at most {MAX_SPEC_TEXT} characters")
+    if not (clean["source_url"] or clean["credit"]):
+        errors.append("a picture must show its source: give a page address or a credit")
 
 
 def _check_spec_fields(clean: dict[str, str], errors: list[str]) -> None:

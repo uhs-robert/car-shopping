@@ -55,7 +55,8 @@ class PictureTestCase(CarTestCase):
         return path
 
     def add(self, data: bytes = PNG, **fields) -> dict:
-        fields = {"view": "listing", **fields}
+        view = "exterior" if fields.get("vehicle_id") else "listing"
+        fields = {"view": view, "credit": "Alpha", **fields}
         if "vehicle_id" not in fields:
             fields.setdefault("vin", VIN)
         return pictures.add_picture(self.ws, self.source(data), **fields)
@@ -90,7 +91,7 @@ class ContentTests(PictureTestCase):
         for extension, group in samples.items():
             for data in group:
                 path = self.source(data, "misleading.gif")
-                row = pictures.add_picture(self.ws, path, "exterior", vehicle_id="suv")
+                row = pictures.add_picture(self.ws, path, "exterior", vehicle_id="suv", credit="Kia")
                 self.assertEqual(row["file"], f"{row['id']}.{extension}")
                 self.assertEqual((self.ws.pictures_dir / row["file"]).read_bytes(), data)
 
@@ -100,7 +101,7 @@ class ContentTests(PictureTestCase):
                 path = self.source(data, name)
                 self.assert_refused(
                     "not a complete",
-                    lambda path=path: pictures.add_picture(self.ws, path, "listing", vin=VIN),
+                    lambda path=path: pictures.add_picture(self.ws, path, "listing", vin=VIN, credit="Alpha"),
                 )
         self.assertEqual((self.ids(), self.files()), ([], []))
 
@@ -132,7 +133,7 @@ class ContentTests(PictureTestCase):
         cases = ((link, "symlink"), (fifo, ""), (self.outside, ""), (self.outside / "no.png", "cannot read"))
         for path, message in cases:
             self.assert_refused(
-                message, lambda path=path: pictures.add_picture(self.ws, path, "listing", vin=VIN)
+                message, lambda path=path: pictures.add_picture(self.ws, path, "listing", vin=VIN, credit="Alpha")
             )
         self.assertEqual(self.files(), [])
 
@@ -144,6 +145,30 @@ class ContentTests(PictureTestCase):
         self.assert_refused("view must be", lambda: self.add(view="top"))
         self.assert_refused("http", lambda: self.add(source_url="javascript:alert(1)"))
         self.assertFalse(self.ws.pictures_dir.exists())
+
+    def test_the_view_must_fit_a_car_or_a_model(self):
+        for view in ("exterior", "interior"):
+            self.assert_refused("a car (vin) takes listing", lambda view=view: self.add(view=view))
+        self.assert_refused(
+            "a model (vehicle_id) takes exterior or interior",
+            lambda: self.add(view="listing", vehicle_id="suv"),
+        )
+        self.assertEqual(self.files(), [])
+        self.add()
+        self.add(view="interior", vehicle_id="suv")
+        self.assert_refused("takes listing", lambda: self.ws.update_row("pictures", "p1", {"view": "exterior"}))
+        self.assert_refused("takes exterior", lambda: self.ws.update_row("pictures", "p2", {"view": "listing"}))
+
+    def test_a_picture_must_show_its_source(self):
+        self.assert_refused("page address or a credit", lambda: self.add(credit="  "))
+        self.assertEqual(self.files(), [])
+        self.add(credit="", source_url="https://example.com/car")
+        self.add()
+        for row_id, column in (("p1", "source_url"), ("p2", "credit")):
+            self.assert_refused(
+                "page address or a credit",
+                lambda row_id=row_id, column=column: self.ws.update_row("pictures", row_id, {column: ""}),
+            )
 
     def test_eight_per_car_or_model(self):
         for _ in range(schema.MAX_PICTURES):
@@ -225,7 +250,7 @@ class ConsistencyTests(PictureTestCase):
 
         def add():
             try:
-                pictures.add_picture(Workspace(self.ws.path), source, "listing", vin=VIN)
+                pictures.add_picture(Workspace(self.ws.path), source, "listing", vin=VIN, credit="Alpha")
             except ValidationError as exc:
                 errors.append(exc)
 

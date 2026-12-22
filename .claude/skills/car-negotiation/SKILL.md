@@ -65,7 +65,7 @@ A general remark about one car (what the dealer says about it, who to ask for, a
 
 ## Pictures
 
-Keep the maker's exterior and interior photos on the model and a dealer's listing photos on the car: `carshop pictures add --vehicle <id> --view exterior --file PATH --page <page url> --credit <maker>`, or `--vin <vin> --view listing ...`. The tool does not download anything: add only a file the owner saved and gave you. Always record the page it came from and who it is from, and only add a car's photo to a VIN the page shows is that car's. `carshop pictures list` shows what is there, and `carshop pictures remove <id>` deletes one; remove only when the owner asks. Real pictures stay in the workspace and are never committed to the repo.
+The maker's exterior and interior photos go on the model and a dealer's listing photos on the car, and the tool refuses any other pairing. Never file a maker's photo as `listing` on a VIN, which it cannot detect: `carshop pictures add --vehicle <id> --view exterior|interior --file PATH --page <page url> --credit <maker>`, or `--vin <vin> --view listing ...`. The tool does not download anything: add only a file the owner saved and gave you. Record both the page it came from and who it is from (the tool refuses a picture with neither), and only add a car's photo to a VIN the page shows is that car's. `carshop pictures list` shows what is there, and `carshop pictures remove <id>` deletes one; remove only when the owner asks. Real pictures stay in the workspace and are never committed to the repo.
 
 ## Aged stock
 

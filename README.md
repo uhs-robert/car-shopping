@@ -49,7 +49,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 | `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`, `cars`, `specs`) with `key=value` fields; `set specs` is refused, use `specs set` |
 | `cars list`, `cars show <vin>`, `cars rename <old> <new>` | every car with a VIN; one car's facts and sources; correct a mistyped VIN on the car, its specs and its offers |
 | `specs names`, `specs set (--vin V \| --vehicle ID) --source S [--url U] [--note T] name=value...` | the specs that can be recorded; record facts, never over a stronger source |
-| `pictures add (--vin V \| --vehicle ID) --file PATH --view exterior\|interior\|listing [--page URL] [--credit C]`, `pictures remove <id>`, `pictures list [--vin V \| --vehicle ID]` | keep pictures of a car or a model; see Pictures |
+| `pictures add --vin V --view listing` or `--vehicle ID --view exterior\|interior`, with `--file PATH` and `--page URL` and/or `--credit C`, `pictures remove <id>`, `pictures list [--vin V \| --vehicle ID]` | keep pictures of a car or a model; see Pictures |
 | `dash [--port N]` | start the dashboard |
 | `export csv [--out PATH]` | every table to CSV in a folder or `.zip`, without the picture files |
 | `brief <dealer id> [--json]` | the desk cheatsheet as text |
@@ -88,7 +88,7 @@ Restart a running dashboard after upgrading: an older one drops the model notes 
 
 ## Pictures
 
-`carshop pictures add` copies a picture you have saved into the workspace and records which car or model it shows, its view, the page it came from and who to credit. The dashboard does not show pictures yet.
+`carshop pictures add` copies a picture you have saved into the workspace and records which car or model it shows, its view, the page it came from and who to credit. A car (`--vin`) takes only `listing` pictures and a model (`--vehicle`) only `exterior` or `interior`, so a maker's photo is not filed as the actual car's. Every picture needs `--page`, `--credit` or both. The dashboard does not show pictures yet.
 
 ```
 carshop pictures add --vin <vin> --file ~/Downloads/photo.jpg --view listing --page <listing url> --credit "Dealer name"
