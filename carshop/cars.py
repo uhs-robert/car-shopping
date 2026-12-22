@@ -48,10 +48,11 @@ def with_cars(ws: Workspace, state: dict) -> dict:
         }
         for vin in vins
     ]
+    offers_by_id = {o["id"]: o for o in state["offers"]}
     return {
         **state,
         "spec_list": list(schema.SPECS.values()),
-        "cars": sorted(all_cars, key=lambda c: _price_order(state, c)),
+        "cars": sorted(all_cars, key=lambda c: _price_order(offers_by_id, c)),
         "models": [
             {
                 **_model(v["id"], state, all_cars, model_facts.get(v["id"], {})),
@@ -217,11 +218,12 @@ def _model(vehicle_id: str, state: dict, all_cars: list[dict], facts: dict) -> d
     }
 
 
-def _price_order(state: dict, car: dict) -> tuple:
-    offers = {o["id"]: o for o in state["offers"]}
-    best = offers.get(car["best_offer"])
+def _price_order(offers: dict, car: dict) -> tuple:
+    """Lowest out-the-door price first, by the one the dashboard shows for the car (`headline` in
+    cars.js): a price nobody can cite counts when there is no other."""
+    shown = offers.get(car["best_offer"] or car["other_offer"])
     return (
-        best["otd_number"] if best else float("inf"),
+        shown["otd_number"] if shown else float("inf"),
         car["advertised"] if car["advertised"] is not None else float("inf"),
         car["id"],
     )
