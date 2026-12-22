@@ -5,7 +5,7 @@
 const AVAILABILITY = {
   for_sale: ["good", "For sale"], in_transit: ["warn", "In transit"], not_listed: ["warn", "No longer listed"], sold: ["bad", "Sold"],
 };
-const SOURCES = { sticker: "Window sticker", listing: "Dealer listing", brochure: "Maker's spec sheet", magazine: "Magazine test", dealer: "The dealer", owner: "You" };
+const SOURCES = { sticker: "Window sticker", listing: "Dealer listing", brochure: "Maker's spec sheet", magazine: "Magazine test", dealer: "The dealer", agency: "Safety agency", owner: "You" };
 const MAX_PICKS = 4;
 // In the order drawn. The first is the main table; the others fold and start open.
 const SPEC_GROUPS = {

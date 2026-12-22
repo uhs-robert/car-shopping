@@ -144,6 +144,41 @@ class SpecTests(CarTestCase):
         fact = car_of(self.ws, VIN)["specs"]["zero_to_sixty"]
         self.assertEqual((fact["value"], fact["source"], fact["note"]), ("9.1", "magazine", "Tested: AWD"))
 
+    def test_only_the_owner_replaces_an_agency_rating(self):
+        def record(stars, source):
+            _, skipped = self.ws.set_specs({"government_stars": stars}, source, vin=VIN)
+            (row,) = self.ws.read_table("specs")
+            return row["value"], row["source"], len(skipped)
+
+        record("4 of 5 stars", "sticker")
+        self.assertEqual(record("5 of 5 stars", "agency"), ("5 of 5 stars", "agency", 0))
+        self.assertEqual(record("4 of 5 stars", "sticker"), ("5 of 5 stars", "agency", 1))
+        self.assertEqual(record("3 of 5 stars", "owner"), ("3 of 5 stars", "owner", 0))
+
+    def test_a_models_agency_rating_beats_a_cars_weaker_facts(self):
+        self.offer()
+        self.ws.set_specs({"government_stars": "5 of 5 stars"}, "agency", vehicle_id="suv")
+
+        def shown():
+            fact = car_of(self.ws, VIN)["specs"]["government_stars"]
+            return fact["value"], fact["source"], fact["from_model"]
+
+        for source in ("listing", "sticker"):
+            self.ws.set_specs({"government_stars": "4 of 5 stars"}, source, vin=VIN)
+            self.assertEqual(shown(), ("5 of 5 stars", "agency", True))
+        self.ws.set_specs({"government_stars": "2 of 5 stars"}, "agency", vin=VIN)
+        self.assertEqual(shown(), ("2 of 5 stars", "agency", False))
+        self.ws.set_specs({"government_stars": "3 of 5 stars"}, "owner", vin=VIN)
+        self.assertEqual(shown(), ("3 of 5 stars", "owner", False))
+
+    def test_a_cars_own_fact_beats_a_model_fact_that_is_not_an_agency_rating(self):
+        self.offer()
+        self.ws.set_specs({"government_stars": "4 of 5 stars"}, "listing", vin=VIN)
+        for stars, source in (("5 of 5 stars", "sticker"), ("varies", "agency")):
+            self.ws.set_specs({"government_stars": stars}, source, vehicle_id="suv")
+            fact = car_of(self.ws, VIN)["specs"]["government_stars"]
+            self.assertEqual((fact["value"], fact["source"], fact["from_model"]), ("4 of 5 stars", "listing", False))
+
     def test_a_note_never_outlives_its_value(self):
         written, _ = self.ws.set_specs({"mpg": "25"}, "magazine", vin=VIN, note="Tested on AWD")
         self.ws.update_row("specs", written[0]["id"], {"checked_on": "2026-12-01"})
