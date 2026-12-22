@@ -273,7 +273,7 @@ function compare_rows(subjects) {
   const notes = (s) => (s.is_car ? s : vehicle_notes(s.id));
   const spec_row = (spec) => ({ always: spec.key === ALWAYS_COMPARED, ...each(spec.label, (s) => {
     const fact = s.specs[spec.key];
-    if (fact.varies) return blank(muted("Varies between cars"));
+    if (fact.varies) return blank(muted("Varies between cars") + note_html(fact));
     if (fact.value === null) return blank();
     const shown = spec_value(spec, fact);
     return cell(`${esc(shown)}${note_html(fact)}<div class="source">${source_html(fact)}</div>`, shown.toLowerCase());
@@ -411,7 +411,8 @@ function fix_form(button) {
     : `<input type="text" name="value" value="${esc(now)}">`;
   const emptied = fallback ? "goes back to the model's value" : "removes the value, and it can be filled in again";
   const note = `${options ? `"${empty_label}"` : "Empty"} ${emptied}. A value you save is yours, and Claude will not overwrite it.${on === "model" ? ' "varies" means it differs from car to car.' : ""}`;
-  open_form(`Correct ${spec.label.toLowerCase()}`, `<div class="field"><label>${esc(spec.label)}</label>${control}<p class="small muted">${esc(note)}</p></div>`,
+  const note_warning = fact.note ? " Saving removes the note shown under this value." : "";
+  open_form(`Correct ${spec.label.toLowerCase()}`, `<div class="field"><label>${esc(spec.label)}</label>${control}<p class="small muted">${esc(note + note_warning)}</p></div>`,
     (body) => api("POST", "/spec-facts", { [on === "car" ? "vin" : "vehicle_id"]: id, name: key, value: body.value }));
 }
 
