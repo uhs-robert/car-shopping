@@ -72,7 +72,7 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 
 ## Cars
 
-The dashboard's Cars section lists every VIN found on an offer, plus any car you add, grouped by model. A car has its own page (prices, specs with their sources, offers, general notes, your pros, cons and test drive, and the dealer's listing link), and so does each model. Pick two to four cars or models to compare them side by side; rows that differ are shaded.
+The dashboard's Cars section lists every VIN found on an offer, plus any car you add, grouped by model. A car has its own page (prices, specs with their sources, offers, general notes, your pros, cons and test drive, and the dealer's listing link), and so does each model. The list, the car and model pages and the comparison show the saved pictures (see Pictures). A car page and a model page name each picture's source, and link it to the page it came from when that is a web address. A maker's photos are of the model: on a car's page they sit apart under their own heading, and they never stand in for a car that has no photo. Pick two to four cars or models to compare them side by side; rows that differ are shaded.
 
 - A fact nobody recorded reads Unknown, never "no" or zero. A car inherits its model's facts unless the model says they vary from car to car.
 - The specs compared are the list in `carshop/data/specs.json`; add an entry there to compare one more. Its `group` picks the block it is drawn in: `deciding`, `performance`, `size`, `safety` or `comfort`. The groups after the first can be folded away.
@@ -88,7 +88,7 @@ Restart a running dashboard after upgrading: an older one drops the model notes 
 
 ## Pictures
 
-`carshop pictures add` copies a picture you have saved, or downloads one with `--url`, into the workspace and records which car or model it shows, its view, the page it came from and who to credit. A car (`--vin`) takes only `listing` pictures and a model (`--vehicle`) only `exterior` or `interior`, so a maker's photo is not filed as the actual car's. Every picture needs `--page`, `--credit` or both; with `--url` and no `--page`, the image address is recorded. No dashboard page shows pictures yet.
+`carshop pictures add` copies a picture you have saved, or downloads one with `--url`, into the workspace and records which car or model it shows, its view, the page it came from and who to credit. A car (`--vin`) takes only `listing` pictures and a model (`--vehicle`) only `exterior` or `interior`, so a maker's photo is not filed as the actual car's. Every picture needs `--page`, `--credit` or both; with `--url` and no `--page`, the image address is recorded.
 
 ```
 carshop pictures add --vin <vin> --file ~/Downloads/photo.jpg --view listing --page <listing url> --credit "Dealer name"

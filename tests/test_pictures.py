@@ -374,6 +374,23 @@ class SideEffectTests(PictureTestCase):
         car = next(c for c in state_of(self.ws)["cars"] if c["id"] == VIN)
         self.assertEqual(car["offer_ids"], [])
 
+    def test_the_state_gives_the_pages_each_picture_in_view_order_without_file_names(self):
+        self.add(vehicle_id="suv", view="interior")
+        self.add(vehicle_id="suv", view="exterior")
+        self.add(source_url="https://dealer.example/car")
+        rows = self.ws.read_table("pictures")
+        # Edited by hand: a script address, and a maker's view on a car, which must not be drawn as that car.
+        rows[1]["source_url"] = "javascript:alert(1)"
+        self.ws.write_table("pictures", [*rows, {**rows[0], "id": "p9", "vehicle_id": "", "vin": VIN}])
+        state = state_of(self.ws)
+        car = next(c for c in state["cars"] if c["id"] == VIN)
+        model = next(m for m in state["models"] if m["id"] == "suv")
+        self.assertEqual([p["id"] for p in car["pictures"]], ["p3"])
+        self.assertEqual(car["pictures"][0]["source_url"], "https://dealer.example/car")
+        self.assertEqual([(p["id"], p["view"]) for p in model["pictures"]], [("p2", "exterior"), ("p1", "interior")])
+        self.assertEqual(model["pictures"][0]["source_url"], "")
+        self.assertEqual(set(car["pictures"][0]), {"id", "view", "source_url", "credit", "saved_on"})
+
     def test_renaming_a_car_moves_its_pictures(self):
         self.add()
         self.add(vehicle_id="suv")
