@@ -31,7 +31,7 @@ The sample workspace is fictional, spec figures included: they are made up and s
 The workspace is a folder, one per purchase. It is found from `--workspace`, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo, which is gitignored along with `.plans/` and `.logs/`. Never commit real offers or pictures.
 
 - `config.toml`: buyer, preferences, rounds and due dates, vehicles with target and walk-away OTD. Comments are not preserved on save.
-- `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI. A message's optional `purpose` (`price_request`, `counter`, `confirm` or `other`) says what it was for; without it the tool guesses who has had a counter, and `next` names each guess.
+- `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI. A message's optional `purpose` (`price_request`, `counter`, `confirm` or `other`) says what it was for; without it the tool guesses who has had a counter, and `next` names each guess. An offer's optional `expiry` is the day its price runs out; a past one is marked on the offers page and stays citable. A dealer's optional `hold_until` keeps them off your "you owe the next reply" lists, with no message suggested, through that date.
 - `cars.csv`: one row per VIN with its lot, listing link, availability, favorite or ruled out, your pros, cons and test drive notes, and general notes. `specs.csv`: one fact per row about a car or a model, with its source and an optional note. Both appear on the first save; a workspace without them works as it is.
 - `pictures.csv` and `pictures/`: one row per picture of a car or a model, and the files, named by the tool. Both appear on the first add; a workspace without them works as it is.
 - `templates/round-1.md` to `round-4.md`, `round-2-confirm.md` (for a dealer nobody undercuts) and `web-form.md` (the short first message for a dealer's form): message templates; a workspace copy wins over `carshop/data/templates/`.
@@ -70,6 +70,12 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 - **Visit mode** (`/visit/<dealer id>`) is the phone page for the desk. Five steps (arrive, check, drive, push, decide) each give one line to say and one main button, and "They said..." holds short answers. Every paperwork line starts unchecked, and it says OK TO SIGN only once each one is confirmed against the written quote. A price that was only spoken never replaces that quote, and a new price on paper replaces it only once you have copied its lines and they add up. The push cites another dealer's price only when it is no higher than theirs. Otherwise, while their price is above your target or you have set none, it asks for your own number, which you fill in as you say it. Your target and walk-away appear only in the window that "Show" opens.
 - **Cheatsheet** (`/brief/<dealer id>`) prints the same steps and first answers on one US Letter page, with blanks for their numbers. Your limits are on the printed page only, below a fold line.
 
+## Offers
+
+The Offers page answers whose quotes you hold: one table per vehicle, lowest price first, one row per dealer, with the price that needs their financing beside the one that does not. A price nobody has said either way about is under "Not confirmed". Each row also says how solid the price is, when it expires, who owes the next reply and how far it is from your target. Replaced quotes are under "Show history", and dealers with no price are listed once below the tables.
+
+A newer written total with no breakdown (`otd_kind` left blank) goes on top, marked "not itemized", with the itemized price under it. That itemized price is still cited when the new total is lower, and is not when it is higher. A spoken or advertised price only shows under it.
+
 ## Cars
 
 The dashboard's Cars section lists every VIN found on an offer, plus any car you add, grouped by model. A car has its own page (prices, specs with their sources, offers, general notes, your pros, cons and test drive, and the dealer's listing link), and so does each model. The list, the car and model pages and the comparison show the saved pictures (see Pictures). A car page and a model page name each picture's source, and link it to the page it came from when that is a web address. A maker's photos are of the model: on a car's page they sit apart under their own heading, and they never stand in for a car that has no photo. Pick two to four cars or models to compare them side by side; rows that differ are shaded.
@@ -84,7 +90,7 @@ The dashboard's Cars section lists every VIN found on an offer, plus any car you
 - Favorite and Rule out only organize the list. They never change which offer is best.
 - A sold car's written price stays the price to beat. The offers, overview, car page, `status`, `context` and the cheatsheet say so, and visit mode says it in the window that "Show" opens.
 
-Restart a running dashboard after upgrading: an older one drops the model notes when it saves a vehicle, the spec notes when it saves a spec, every car's general notes when it saves a car, and the purpose of every message when it saves a message.
+Restart a running dashboard after upgrading: an older one drops the model notes when it saves a vehicle, the spec notes when it saves a spec, every car's general notes when it saves a car, the purpose of every message when it saves a message, the expiry of every offer when it saves an offer, and every dealer's hold-until date when it saves a dealer.
 
 ## Pictures
 

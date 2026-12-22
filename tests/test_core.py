@@ -335,7 +335,7 @@ class DraftAndExportTests(unittest.TestCase):
             names = export.export_csv(ws, Path(tmp) / "out")
             self.assertEqual(sorted(names), sorted(f"{t}.csv" for t in TABLES))
             with (Path(tmp) / "out" / "offers.csv").open(newline="") as handle:
-                self.assertEqual(len(list(csv.DictReader(handle))), 6)
+                self.assertEqual(len(list(csv.DictReader(handle))), 9)
             export.export_csv(ws, Path(tmp) / "all.zip")
             with zipfile.ZipFile(Path(tmp) / "all.zip") as archive:
                 self.assertEqual(sorted(archive.namelist()), sorted(names))
