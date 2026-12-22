@@ -497,6 +497,46 @@ class OwnTotalTests(BoardTestCase):
                 for offer in (lower, total):
                     self.ws.delete_row("offers", offer["id"])
 
+    def test_round_four_names_no_price_above_a_lower_one_they_wrote(self):
+        self.ws.update_row("offers", self.rival["id"], {"otd": "35000"})
+        self.ws.update_row("offers", self.itemized["id"], {"otd": "30000", "add_ons": "Tint:1000"})
+        self.total(ALPHA, 29500, vin=VIN_A, date="2027-03-05")
+        for kind in ("", "itemized"):
+            with self.subTest(kind=kind):
+                dearer = self.offer(
+                    ALPHA, 32500, "dealer_financing", vin=VIN_A, otd_kind=kind, date="2027-03-05"
+                )
+                context = self.context(ALPHA, round_number=4)
+                self.assertEqual(context["cite"], [])
+                self.assertNotIn("32,500", context["draft"])
+                self.ws.delete_row("offers", dearer["id"])
+
+    def test_round_four_names_no_total_above_a_quote_with_add_ons(self):
+        self.ws.update_row("offers", self.rival["id"], {"otd": "35000"})
+        self.ws.update_row("offers", self.itemized["id"], {"otd": "30000", "add_ons": "Tint:1000"})
+        self.total(ALPHA, 32500, "dealer_financing", vin=VIN_A, date="2027-03-05")
+        self.assertEqual(self.context(ALPHA, round_number=4)["cite"], [])
+
+    def test_a_raised_price_on_no_named_vehicle_names_no_total_above_a_lower_one(self):
+        self.offer(GAMMA, 29500, vehicle="", vin=VIN_A, date="2027-03-01")
+        self.total(GAMMA, 30000, vehicle="", vin=VIN_A, date="2027-03-05")
+        self.assertIn("$30,000.00", str(self.requests(GAMMA)))
+        self.total(GAMMA, 29600, vin=VIN_B, date="2027-03-05")
+        self.assertNotIn("30,000", str(self.requests(GAMMA)))
+        self.assertIn("$29,600.00", str(self.requests(GAMMA)))
+
+    def test_a_dearer_total_with_no_stated_condition_is_never_named(self):
+        self.ws.update_row("offers", self.rival["id"], {"otd": "35000"})
+        self.ws.update_row("offers", self.itemized["id"], {"otd": "30000", "add_ons": "Tint:2000"})
+        self.total(ALPHA, 29000, vin=VIN_A, date="2027-03-05")
+        self.total(ALPHA, 32000, "", vin=VIN_B, date="2027-03-05")
+        self.assertEqual(self.own(), ("ask_itemized", [], None))
+        (request,) = self.requests()
+        self.assertIn("without add-ons", request)
+        self.assertNotIn("32,000", request)
+        for number in (2, 4):
+            self.assertNotIn("32,000", self.context(ALPHA, round_number=number)["draft"])
+
     def test_a_total_on_the_vin_of_another_model_is_asked_for_on_that_model(self):
         self.offer(GAMMA, 30000, date="2027-03-01")
         self.offer(GAMMA, 28000, vehicle="lx", vin=VIN_B, otd_kind="estimate", date="2027-03-01")

@@ -473,15 +473,21 @@ def beat_limit(analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle
 
 def _totals_to_itemize(quotes: list[dict], totals: list[dict]) -> list[dict]:
     """The lowest total on each financing condition, lowest first, unless an itemized quote is as low
-    there once its unwanted add-ons are off."""
+    there once its unwanted add-ons are off. One that states no condition may be on either, so it is
+    left out when anything they wrote is lower."""
+    lowest_written = min((t["otd_number"] for t in totals), default=math.inf)
     lowest = []
     for financing in ("without", "with", ""):
         candidates = [
             t for t in totals if (_may_share_condition(t, financing) if financing else not t["financing"])
         ]
         total = pick_best(candidates)
+        if total and not total["financing"] and total["otd_number"] > lowest_written:
+            continue
         quoted = [
-            comparable_total(q) for q in quotes if not q["financing"] or _may_share_condition(q, financing)
+            comparable_total(q)
+            for q in quotes
+            if total and (not q["financing"] or _may_share_condition(q, total["financing"]))
         ]
         if total and total not in lowest and total["otd_number"] < min(quoted, default=math.inf):
             lowest.append(total)
@@ -497,7 +503,8 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
     confirm or their written total to itemize, and `unconfirmed` their quote that does not say whether
     it depends on financing. `itemize` is their totals with no better itemized price, one per financing
     condition, `own` first when that is what the step asks for. `hold` is the lowest written price to
-    hold them to after a visit when there is none to cite.
+    hold them to after a visit when there is none to cite, or None when a lower total stands that
+    is not named because of add-ons on a quote, or a quote stands below the total it would name.
     """
     quotes = _own_itemized(analyzed, dealer_id, vehicle_id)
     totals = own_totals(analyzed, dealer_id, vehicle_id)
@@ -539,7 +546,11 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
         t["otd_number"] < quote["otd_number"] and _may_share_condition(t, quote["financing"]) for t in totals
     ):
         quote = None
-    step["hold"] = pick_best([o for o in (*itemize, quote) if o])
+    hold = pick_best([o for o in (*itemize, quote) if o])
+    lower_stands = hold and any(
+        o["otd_number"] < hold["otd_number"] for o in totals + (quotes if is_written_total(hold) else [])
+    )
+    step["hold"] = None if lower_stands else hold
     if itemize:
         return {**step, "kind": "ask_itemized", "own": itemize[0]}
     return {**step, "kind": "confirm_quote" if quote else "ask_itemized", "own": quote}
@@ -842,6 +853,14 @@ def derive_actions(
                 asked.add(total["id"])
                 # Beside a counter, or an itemized price as low, the amount would undo a better one.
                 named = step["kind"] != "counter" and total in step["itemize"]
+                if not vehicle_id:
+                    # The raised price may be on any of their cars, so a lower total on one counts too.
+                    named = named and not any(
+                        is_written_total(o)
+                        and o["otd_number"] < total["otd_number"]
+                        and _may_share_condition(o, total["financing"])
+                        for o in offers
+                    )
                 add(
                     "ask_itemized",
                     f"A newer, higher total on the {car} means their itemized price is no longer cited. "
