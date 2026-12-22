@@ -223,10 +223,22 @@ def _is_itemized_total(offer: dict) -> bool:
 
 
 def _offered_together(one: dict, other: dict) -> bool:
-    """Whether two quotes are a choice of APR the dealer gave at once, so neither revises the other."""
+    """Whether two quotes are a choice of APR the dealer gave at once, so neither revises the other.
+    A quote that leaves out its date, vehicle, financing or APR is not taken as one of a choice."""
     rates = to_number(one.get("apr")), to_number(other.get("apr"))
-    same_time = one["date"] == other["date"] and one["round"] == other["round"]
-    return same_time and None not in rates and rates[0] != rates[1]
+    cars = car_id(one["vin"]), car_id(other["vin"])
+    return bool(
+        one["date"]
+        and one["date"] == other["date"]
+        and one["round"] == other["round"]
+        and one["vehicle_id"]
+        and one["vehicle_id"] == other["vehicle_id"]
+        and one["financing"]
+        and one["financing"] == other["financing"]
+        and (not all(cars) or cars[0] == cars[1])
+        and None not in rates
+        and rates[0] != rates[1]
+    )
 
 
 def _replaces(new: dict, old: dict) -> bool:
@@ -861,13 +873,12 @@ def default_quote(offers: list[dict]) -> dict | None:
     if not pool:
         return None
     latest = _in_log_order(pool, "date", "round")[-1]
-    # A choice of APR is logged in no meaningful order, so the last row may be the dearer one.
+    # A choice of APR is logged in no meaningful order, so the last row may be the dearer one. Only
+    # itemized totals are ever marked superseded, so no other quote is safe to go back to.
+    if not _is_itemized_total(latest):
+        return latest
     choices = [
-        o
-        for o in pool
-        if not o.get("superseded")
-        and _offered_together(o, latest)
-        and all(o.get(k) == latest.get(k) for k in ("vehicle_id", "car_id", "financing"))
+        o for o in pool if _is_itemized_total(o) and not o["superseded"] and _offered_together(o, latest)
     ]
     return min([latest, *choices], key=quote_total)
 
