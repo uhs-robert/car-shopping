@@ -50,13 +50,13 @@ The exact replies, for email and phone, are in `carshop/data/tactics.json` (the 
 | did not say if the price needs their financing | the same confirmation; if you hold a lower price, the counter plus that question | as `next` says |
 | gave no itemized price | the request for one | `context <dealer id> --round 1` |
 | dodges, or says "come in and we'll work it out" | the next step on the card: two tries, then the manager, then only the round 3 request | card "Dodging the price" |
-| demands the quote, its VIN, or proof for a manager | the next step below | card "Show me the quote" |
-| says "we'll beat any price" or cites a price-match policy | if you hold a lower price: the numbers, then the request for a marked total by a date the buyer chooses; if not: the plain request for their lowest total | card "Show me the quote" |
+| demands the quote, its VIN, or proof for a manager | no total yet: the next step below; already gave an unmarked total: "I have your total", no copy; lowest: only the confirmation | card "Show me the quote"; the round 2 scripts |
+| says "we'll beat any price" or cites a price-match policy | no total yet: the numbers, then the request for a marked total by a date the buyer chooses (with no number to give, only the request for their total); already gave a higher total: the numbers and a date, no copy; lowest: only the confirmation | card "Show me the quote"; the scripts for each round |
 
 **"Show me the quote."** One step at a time, and only as far as needed:
 
-1. The numbers only: total, car, and whether it needs financing. For a dealer with no price of their own `context` cites nothing, so take the lowest offer marked `written` or `signed` for that car from `carshop status`.
-2. A total marked "subject to seeing the competing quote", so the dealer is not held to it if the quote does not check out. Promise a copy only if theirs is the total the buyer chooses. A marked total may be cited to other dealers; note the condition on the offer.
+1. The numbers only: total, car, and whether it needs financing. For a dealer with no price of their own `context` cites nothing, so take the lowest offer for that car from `carshop status` that is marked `written` or `signed` and not "Replaced by a later quote". If it says "needs their financing", say so. Skip the number if it is above any price this dealer has mentioned, even an estimate or an advertised one.
+2. If they have given no total: one marked "subject to seeing the competing quote", so the dealer is not held to it if the quote does not check out. Promise a copy only if theirs is the total the buyer chooses. A marked total may be cited to other dealers; note the condition on the offer.
 3. Only if they still refuse to give any total: a blacked-out copy, once, a few days before the round 3 deadline, in exchange for a written promise to send an itemized total the same day and by how much it will beat the quote. Their new total becomes the price to beat, and round 3 still follows.
 
 The dealer the buyer chooses, if its total is marked, sees a blacked-out copy before the buyer signs, and then sends the total without the mark before the visit. Keep that promise. Apart from that dealer and the one in step 3, nobody sees a copy: not a dealer with an unmarked total, and not the lowest dealer unless it is the chosen one with a marked total. The owner approves the exact file before any copy goes out. What to black out is in [negotiation-psychology.md](negotiation-psychology.md#when-a-dealer-asks-to-see-the-quote).
