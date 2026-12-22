@@ -257,6 +257,46 @@ class SupersededTests(RivalTestCase):
         self.assertEqual(self.cited(BETA), [(29000.0, "without")])
 
 
+class AprAlternativeTests(RivalTestCase):
+    def rate(self, otd, apr, **fields):
+        row = {"date": "2027-03-05", "round": "2", **fields}
+        return self.offer(ALPHA, otd, "dealer_financing", apr=apr, **row)
+
+    def superseded(self):
+        return [o["id"] for o in self.state()["offers"] if o["superseded"]]
+
+    def test_two_rates_sent_together_both_stand_in_either_order(self):
+        low = self.rate(29000, "4.9")
+        self.rate(30000, "1.9")
+        self.offer(BETA, 31000, "dealer_financing")
+        self.assertEqual(self.superseded(), [])
+        self.assertEqual(self.state()["best"]["overall"], low["id"])
+        self.assertEqual(self.cited(BETA), [(29000.0, "with")])
+
+    def test_a_later_date_or_round_replaces_both_rates(self):
+        for later in ({"date": "2027-03-06"}, {"round": "3"}):
+            with self.subTest(later=later):
+                rows = [self.rate(29000, "4.9"), self.rate(30000, "1.9")]
+                rows.append(self.rate(30500, "2.9", **later))
+                self.assertEqual(self.superseded(), [o["id"] for o in rows[:2]])
+                for offer in rows:
+                    self.ws.delete_row("offers", offer["id"])
+
+    def test_the_same_rate_or_a_blank_one_still_replaces(self):
+        for old_rate, new_rate in (("4.9", "4.90"), ("4.9", ""), ("", "1.9")):
+            with self.subTest(old_rate=old_rate, new_rate=new_rate):
+                old, new = self.rate(29000, old_rate), self.rate(30000, new_rate)
+                self.assertEqual(self.superseded(), [old["id"]])
+                for offer in (old, new):
+                    self.ws.delete_row("offers", offer["id"])
+
+    def test_the_visit_is_checked_against_the_cheaper_standing_rate(self):
+        self.rate(28000, "4.9")
+        low = self.rate(29000, "4.9")
+        self.rate(30000, "1.9")
+        self.assertEqual(export.visit_brief(self.ws, ALPHA, TODAY)["quote_id"], low["id"])
+
+
 class VisitQuoteTests(RivalTestCase):
     def assert_visit_uses(self, quote):
         self.assertEqual(export.visit_brief(self.ws, ALPHA, TODAY)["quote_id"], quote["id"])
