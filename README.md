@@ -77,7 +77,7 @@ The dashboard's Cars section lists every VIN found on an offer, plus any car you
 - A fact nobody recorded reads Unknown, never "no" or zero. A car inherits its model's facts unless the model says they vary from car to car.
 - The specs compared are the list in `carshop/data/specs.json`; add an entry there to compare one more. Its `group` picks the block it is drawn in: `deciding`, `performance`, `size`, `safety` or `comfort`. The groups after the first can be folded away.
 - The comparison always shows 0-60 mph, even when nobody has recorded it.
-- Sources from weakest to strongest are `brochure` (the maker's spec sheet), `magazine` (a magazine's test), `listing`, `dealer`, `sticker` and `owner`, so a maker's figure never replaces a test.
+- Sources from weakest to strongest are `brochure` (the maker's spec sheet), `magazine` (a magazine's test), `listing`, `dealer`, `sticker`, `agency` (the body that issued a crash rating) and `owner`, so a maker's figure never replaces a test and nothing but your own correction replaces an official rating.
 - A note (`specs set --note`) shows under its value, for example the engine a test used. It belongs to that recording: saving the value again, or with Fix, drops it unless a new one is given.
 - A value you save with Fix is yours, and filling from a listing or sticker never overwrites it. Emptying it removes the value (a car then takes its model's again), and it can be filled in again.
 - A car's `notes` hold anything that is not a pro, a con or a test drive impression, such as who to ask for. Edit them on the car's page or with `set cars <vin> notes=...`, which replaces the whole text. Filling specs from a listing or sticker never touches them.

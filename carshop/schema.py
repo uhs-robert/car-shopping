@@ -26,7 +26,7 @@ ROUNDS = (1, 2, 3, 4)
 AVAILABILITY = ("for_sale", "in_transit", "not_listed", "sold")
 INTEREST = ("favorite", "ruled_out")
 # Weakest first: a fact is only replaced by one from the same source or a later one.
-SPEC_SOURCES = ("brochure", "magazine", "listing", "dealer", "sticker", "owner")
+SPEC_SOURCES = ("brochure", "magazine", "listing", "dealer", "sticker", "agency", "owner")
 # The value of a model-wide fact that differs from car to car, so no car may inherit it.
 VARIES = "varies"
 # A maker's photo must never pass for the actual car, so a car and a model take different views.

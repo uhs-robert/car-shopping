@@ -144,6 +144,17 @@ class SpecTests(CarTestCase):
         fact = car_of(self.ws, VIN)["specs"]["zero_to_sixty"]
         self.assertEqual((fact["value"], fact["source"], fact["note"]), ("9.1", "magazine", "Tested: AWD"))
 
+    def test_only_the_owner_replaces_an_agency_rating(self):
+        def record(stars, source):
+            _, skipped = self.ws.set_specs({"government_stars": stars}, source, vin=VIN)
+            (row,) = self.ws.read_table("specs")
+            return row["value"], row["source"], len(skipped)
+
+        record("4 of 5 stars", "sticker")
+        self.assertEqual(record("5 of 5 stars", "agency"), ("5 of 5 stars", "agency", 0))
+        self.assertEqual(record("4 of 5 stars", "sticker"), ("5 of 5 stars", "agency", 1))
+        self.assertEqual(record("3 of 5 stars", "owner"), ("3 of 5 stars", "owner", 0))
+
     def test_a_note_never_outlives_its_value(self):
         written, _ = self.ws.set_specs({"mpg": "25"}, "magazine", vin=VIN, note="Tested on AWD")
         self.ws.update_row("specs", written[0]["id"], {"checked_on": "2026-12-01"})
