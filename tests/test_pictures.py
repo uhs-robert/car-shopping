@@ -240,9 +240,34 @@ class ConsistencyTests(PictureTestCase):
         self.assertEqual(sorted(self.ids()), [f"p{n}" for n in range(1, 9)])
         self.assertEqual(self.files(), [f"p{n}.png" for n in range(1, 9)])
 
+    def test_a_model_cannot_be_deleted_while_a_picture_of_it_is_being_added(self):
+        real = pictures._write_durably
+        refusals = []
+
+        def delete():
+            try:
+                Workspace(self.ws.path).delete_row("vehicles", "suv")
+            except ValidationError as exc:
+                refusals.append(str(exc))
+
+        deleting = threading.Thread(target=delete)
+
+        def delete_midway(*args):
+            # After the add has checked the model exists, and before it saves the row.
+            if not deleting.ident:
+                deleting.start()
+                deleting.join(timeout=0.5)
+            real(*args)
+
+        with unittest.mock.patch.object(pictures, "_write_durably", delete_midway):
+            self.add(vehicle_id="suv")
+        deleting.join(timeout=20)
+        self.assertIn("suv", [v["id"] for v in self.ws.read_table("vehicles")])
+        self.assertIn("still has pictures", "".join(refusals))
+
     def test_another_process_waits_for_the_lock(self):
         command = [sys.executable, "-m", "carshop", "--workspace", str(self.ws.path), "pictures", "add"]
-        command += ["--vin", VIN, "--view", "listing", "--file", str(self.source())]
+        command += ["--vin", VIN, "--view", "listing", "--credit", "Alpha", "--file", str(self.source())]
         with self.ws.pictures_lock():
             child = subprocess.Popen(command, cwd=REPO_ROOT, stdout=subprocess.DEVNULL)
             self.addCleanup(child.kill)

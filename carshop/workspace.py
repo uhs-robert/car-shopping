@@ -264,6 +264,12 @@ class Workspace:
         _table_spec(table)
         if table == "pictures":
             raise ValidationError(["remove a picture with `pictures remove`, which deletes its file too"])
+        # So that no picture of the model is added between the check for one and the delete.
+        lock = self.pictures_lock() if table == "vehicles" else contextlib.nullcontext()
+        with lock:
+            self._delete_row(table, row_id)
+
+    def _delete_row(self, table: str, row_id: str) -> None:
         rows = self.read_table(table)
         row_id = _row_key(table, row_id)
         kept = [r for r in rows if _row_key(table, r["id"]) != row_id]
