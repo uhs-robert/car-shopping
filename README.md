@@ -95,7 +95,7 @@ carshop pictures add --vin <vin> --file ~/Downloads/photo.jpg --view listing --p
 ```
 
 - JPEG, PNG and WebP only, judged by what is in the file rather than its name; 5 MB each, and 8 per car or model.
-- `--url` takes one public `http` or `https` address, on port 80 or 443, under the same limits. It sends no cookies or credentials and ignores proxy settings.
+- `--url` takes one public `http` or `https` address, on port 80 or 443, under the same limits. It sends no cookies or credentials and ignores proxy settings. A download gets 30 seconds, not counting the lookup of the site's name.
 - If a site refuses or answers with anything but the picture, save it by hand and add it with `--file`. The tool does not retry or work around a refusal.
 - Use `pictures remove <id>` to delete one. `delete pictures` and `add pictures` are refused, since they would leave the table and the folder disagreeing.
 - `cars rename` moves a car's pictures, and a model with pictures cannot be deleted.

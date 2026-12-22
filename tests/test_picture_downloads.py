@@ -390,6 +390,10 @@ class TlsTests(DownloadTestCase):
         self.fetch(f"{self.url}/car.png")
         self.assertEqual(self.connected, [STUB, STUB])
 
+    def test_the_real_settings_check_the_certificate_and_the_host_name(self):
+        context = pictures._tls_context()
+        self.assertEqual((context.check_hostname, context.verify_mode), (True, ssl.CERT_REQUIRED))
+
     def test_an_untrusted_certificate_is_refused(self):
         self.assert_fetch_refused("could not be verified", f"{self.url}/car.png")
 
