@@ -90,17 +90,75 @@ function target_tag(status) {
   const [cls, text] = map[status] || ["", status];
   return `<span class="tag ${cls}">${esc(text)}</span>`;
 }
-// With "stack", a phone shows each row as a card, naming every value by its column.
-function table_html(headers, rows, cls = "") {
+/* ---------- sorting ---------- */
+
+// Kept here, not in the page, because render() rebuilds every table after an edit.
+const sorts = {}; // table key -> { column, direction: 1 | -1 }
+const is_blank = (v) => v === null || v === undefined || v === "";
+const number_or_null = (v) => (is_blank(v) ? null : Number(v));
+const compare_values = (a, b) => (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "en", { numeric: true, sensitivity: "base" }));
+const least = (values) => values.filter((v) => !is_blank(v)).sort(compare_values)[0] ?? null;
+
+/* One table's `items` in the chosen order, with its heading cells and the "Sort by" menu for when
+   the headings are hidden. A column is { label, value(item), words? }; without `value` it cannot be
+   sorted. `initial` names the column the items already arrive sorted by. */
+function sort_table(key, columns, items, initial) {
+  const sort = sorts[key] || initial;
+  const chosen = sort && columns.find((c) => c.value && c.label === sort.column);
+  const sorted = !chosen ? items : [...items].sort((a, b) => {
+    const x = chosen.value(a), y = chosen.value(b);
+    // Blanks stay last in both directions.
+    if (is_blank(x) || is_blank(y)) return is_blank(x) - is_blank(y);
+    return sort.direction * compare_values(x, y);
+  });
+  const heads = columns.map((c) => {
+    if (!c.value) return `<th>${esc(c.label)}</th>`;
+    const on = c === chosen ? sort.direction : 0;
+    const [aria, arrow] = { 1: ["ascending", "&#9650;"], 0: ["none", ""], "-1": ["descending", "&#9660;"] }[on];
+    return `<th aria-sort="${aria}"><button type="button" class="sort" data-sort="${esc(key)}" data-column="${esc(c.label)}" data-direction="${on === 1 ? -1 : 1}">${esc(c.label)}<span class="arrow" aria-hidden="true">${arrow}</span></button></th>`;
+  }).join("");
+  return { items: sorted, heads, menu: items.length > 1 ? sort_menu(key, columns, items, chosen && sort, initial) : "" };
+}
+
+function sort_menu(key, columns, items, sort, initial) {
+  const words = (c) => {
+    const first = items.map(c.value).find((v) => !is_blank(v));
+    if (typeof first === "number") return ["low to high", "high to low"];
+    return /^\d{4}-\d\d-\d\d$/.test(first) ? ["earliest first", "latest first"] : ["A to Z", "Z to A"];
+  };
+  const options = columns.filter((c) => c.value && items.some((item) => !is_blank(c.value(item)))).flatMap((c) => (c.words || words(c)).map((text, i) => {
+    const direction = i ? -1 : 1;
+    const selected = sort && sort.column === c.label && sort.direction === direction;
+    return `<option value="${direction}:${esc(c.label)}" ${selected ? "selected" : ""}>${esc(c.label)}: ${text}</option>`;
+  }));
+  return `<label class="sort_menu">Sort by <select data-sort_menu="${esc(key)}">${initial ? "" : '<option value="">Default order</option>'}${options.join("")}</select></label>`;
+}
+
+// The control that was used gets the focus back, so the keyboard stays where it was.
+function render_keeping_focus(control, selector) {
+  const at = [...document.querySelectorAll(selector)].indexOf(control);
+  render();
+  document.querySelectorAll(selector)[at]?.focus();
+}
+
+/* ---------- tables ---------- */
+
+// With "stack", a phone shows each row as a card, naming every value by its column. A column with
+// no heading holds buttons and is not sortable.
+function table_html(key, headers, rows, cls = "") {
   if (!rows.length) return '<p class="muted">Nothing here yet.</p>';
   const cell = (c) => (c && c.html !== undefined ? c.html : esc(c && c.text !== undefined ? c.text : c));
+  const sort_value = (c) => (c && typeof c === "object" ? (c.sort !== undefined ? c.sort : c.text) : c);
+  const columns = headers.map((label, i) => ({ label, value: label ? (cells) => sort_value(cells[i]) : null }));
+  const sorted = sort_table(key, columns, rows);
   const td = (c, i) => `<td${c && c.num ? ' class="num"' : ""}${cls && headers[i] && i ? ` data-label="${esc(headers[i])}"` : ""}>${cls ? `<span>${cell(c)}</span>` : cell(c)}</td>`;
-  return `<div class="table_wrap"><table class="${cls}"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows
+  return `${cls ? sorted.menu : ""}<div class="table_wrap"><table class="${cls}"><thead><tr>${sorted.heads}</tr></thead><tbody>${sorted.items
     .map((cells) => `<tr>${cells.map(td).join("")}</tr>`)
     .join("")}</tbody></table></div>`;
 }
-const num = (text) => ({ num: true, text });
-const raw = (html) => ({ html });
+// `sort` is the value to order by when what is shown would order wrongly.
+const num = (text, sort) => ({ num: true, text, sort });
+const raw = (html, sort) => ({ html, sort });
 function row_buttons(table, id) {
   return `<div class="row_actions"><button data-edit="${table}:${esc(id)}">Edit</button><button class="danger" data-delete="${table}:${esc(id)}">Delete</button></div>`;
 }
@@ -170,12 +228,30 @@ function reply_html(reply, hold_until) {
 
 const declined_tag = (dealer_id) => (by_id(state.dealers, dealer_id)?.status === "declined" ? ' <span class="tag bad">declined</span>' : "");
 
+const SOLIDITY_ORDER = ["signed", "itemized", "total only", "estimate", "advertised"];
+
+// A dealer with several lines moves as one row, by the lowest or earliest value among them.
+function board_columns(conditions) {
+  const price = (condition) => (row) => least(row.lines.map((line) => line.cells[condition].find((q) => !q.outdated)?.otd));
+  return [
+    { label: "Dealer", value: (row) => dealer_name(row.dealer_id) },
+    ...conditions.map((c) => ({ label: CONDITION_LABELS[c], value: price(c) })),
+    { label: "How solid", words: ["strongest first", "weakest first"], value: (row) => least(row.lines.flatMap((line) => line.solid.map((s) => SOLIDITY_ORDER.indexOf(s.text)))) },
+    { label: "Expires", value: (row) => least(row.lines.flatMap((line) => line.expires.map((e) => e.date))) },
+    {
+      label: "Next reply", words: ["you owe first", "you owe last"],
+      value: (row) => (row.reply ? `${row.reply.owes === "buyer" ? 0 : 1} ${row.reply.since || ""}` : row.hold_until ? `2 ${row.hold_until}` : null),
+    },
+    { label: "To target", value: (row) => least(row.lines.map((line) => line.to_target?.amount)) },
+  ];
+}
+
 // A tbody per dealer keeps their cars together, as rows on a wide screen and as one card on a phone.
 function board_table(table) {
   const conditions = Object.keys(CONDITION_LABELS).filter((c) => c !== "unconfirmed" || table.has_unconfirmed);
-  const headers = ["Dealer", ...conditions.map((c) => CONDITION_LABELS[c]), "How solid", "Expires", "Next reply", "To target"];
+  const sorted = sort_table(`offers:${table.vehicle_id}`, board_columns(conditions), table.rows);
   const td = (label, html, cls = "") => `<td class="${cls}${html ? "" : " empty"}" data-label="${esc(label)}"><div>${html}</div></td>`;
-  const bodies = table.rows.map((row) => {
+  const bodies = sorted.items.map((row) => {
     const span = `rowspan="${row.lines.length}"`;
     const reply = reply_html(row.reply, row.hold_until);
     const lines = row.lines.map((line, i) => `<tr>
@@ -187,7 +263,7 @@ function board_table(table) {
       ${td("To target", target_distance_html(line))}</tr>`);
     return `<tbody>${lines.join("")}</tbody>`;
   });
-  return `<div class="table_wrap"><table class="offer_table"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>${bodies.join("")}</table></div>`;
+  return `${sorted.menu}<div class="table_wrap"><table class="offer_table"><thead><tr>${sorted.heads}</tr></thead>${bodies.join("")}</table></div>`;
 }
 
 function unpriced_quote(o) {
@@ -210,9 +286,9 @@ function history_html(ids) {
   if (!ids.length) return "";
   const rows = ids.map((id) => {
     const o = by_id(state.offers, id);
-    return [dealer_name(o.dealer_id), vehicle_label(o.vehicle_id), num(money(o.otd_number)), o.otd_kind || "total only", o.date, raw(row_buttons("offers", o.id))];
+    return [dealer_name(o.dealer_id), vehicle_label(o.vehicle_id), num(money(o.otd_number), o.otd_number), o.otd_kind || "total only", o.date, raw(row_buttons("offers", o.id))];
   });
-  return fold("offer_history", `Show history (${ids.length} replaced)`, table_html(["Dealer", "Car", "OTD", "Kind", "Date", ""], rows, "stack"));
+  return fold("offer_history", `Show history (${ids.length} replaced)`, table_html("history", ["Dealer", "Car", "OTD", "Kind", "Date", ""], rows, "stack"));
 }
 
 /* ---------- views ---------- */
@@ -244,7 +320,7 @@ const views = {
         <div class="muted">Net cost with best offer: ${money(trade.net_cost_best_offer)}</div>${sold_notice(best)}` : '<div class="muted">No trade-in offers recorded.</div>'}
       </div>
     </div>
-    <h2>Next actions</h2>${actions_table(state.actions.slice(0, 8))}
+    <h2>Next actions</h2>${actions_table("next_actions", state.actions.slice(0, 8))}
     ${state.actions.length > 8 ? '<p><a href="#/actions">All actions</a></p>' : ""}
     ${waiting_html()}`;
   },
@@ -254,7 +330,7 @@ const views = {
     const tables = board.tables.map((t) => `<h2>${esc(t.vehicle_id ? vehicle_label(t.vehicle_id) : "Vehicle not recorded")}</h2>${board_table(t)}`);
     return `<h1>Offers</h1>
     ${sold_notice(by_id(state.offers, state.best.overall))}
-    <div class="toolbar"><span class="muted">Lowest price first. Tap a price to edit or delete it.</span><span class="spacer"></span><button class="primary" data-add="offers">Add offer</button></div>
+    <div class="toolbar"><span class="muted">Lowest price first unless you sort a column. Tap a price to edit or delete it.</span><span class="spacer"></span><button class="primary" data-add="offers">Add offer</button></div>
     ${tables.join("") || '<p class="muted">No prices yet.</p>'}
     ${unpriced_html(board.unpriced)}
     ${history_html(board.history)}`;
@@ -288,22 +364,22 @@ const views = {
     <div class="notice">Negotiate the trade-in only after the OTD is locked. Net cost is the best OTD minus the best trade or private-sale value.</div>
     ${t.best ? `<div class="card"><div class="muted">Best trade value</div><div class="big">${money(t.best.amount)}</div><div>${esc(t.best.source)}</div><div class="muted">Net cost with the best offer: ${money(t.net_cost_best_offer)}</div>${sold_notice(by_id(state.offers, state.best.overall))}</div>` : ""}
     <div class="toolbar"><span class="spacer"></span><button class="primary" data-add="trade_offers">Add trade-in value</button></div>
-    ${table_html(["Kind", "Source", "Dealer", "Amount", "Date", "Expires", "Notes", ""], state.trade_offers.map((t2) => [t2.kind, t2.source, dealer_name(t2.dealer_id), num(money(t2.amount)), t2.date, t2.expiry, t2.notes, raw(row_buttons("trade_offers", t2.id))]))}`;
+    ${table_html("trade", ["Kind", "Source", "Dealer", "Amount", "Date", "Expires", "Notes", ""], state.trade_offers.map((t2) => [t2.kind, t2.source, dealer_name(t2.dealer_id), num(money(t2.amount), number_or_null(t2.amount)), t2.date, t2.expiry, t2.notes, raw(row_buttons("trade_offers", t2.id))]))}`;
   },
 
   actions() {
-    return `<h1>Next actions</h1>${actions_table(state.actions)}
+    return `<h1>Next actions</h1>${actions_table("actions", state.actions)}
     ${state.holds.map((h) => `<p>${esc(dealer_name(h.dealer_id))}: on hold until ${esc(h.until)}; no message suggested</p>`).join("")}
     ${state.guessed_counters.map((g) => `<p class="muted">${esc(dealer_name(g.dealer_id))} counts as countered by a guess from message ${esc(g.message_id)}. Set its purpose on the Messages page to be sure.</p>`).join("")}
     ${waiting_html()}
     <h2>Tasks</h2><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="tasks">Add task</button></div>
-    ${table_html(["Task", "Dealer", "Due", "Round", "Status", ""], state.tasks.map((k) => [k.title, dealer_name(k.dealer_id), k.due, k.round, raw(`<span class="tag ${k.status === "done" ? "good" : ""}">${esc(k.status)}</span>`), raw(row_buttons("tasks", k.id))]))}`;
+    ${table_html("tasks", ["Task", "Dealer", "Due", "Round", "Status", ""], state.tasks.map((k) => [k.title, dealer_name(k.dealer_id), k.due, k.round, raw(`<span class="tag ${k.status === "done" ? "good" : ""}">${esc(k.status)}</span>`, k.status), raw(row_buttons("tasks", k.id))]))}`;
   },
 
   messages() {
     const sorted = [...state.messages].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     return `<h1>Messages</h1><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="messages">Add message</button></div>
-    ${table_html(["Date", "Dealer", "Dir", "Channel", "Round", "Purpose", "Subject", "Summary", ""], sorted.map((m) => [m.date, dealer_name(m.dealer_id), m.direction, m.channel, m.round, PURPOSE_LABELS[m.purpose] || m.purpose, m.subject, m.summary, raw(row_buttons("messages", m.id))]))}`;
+    ${table_html("messages", ["Date", "Dealer", "Dir", "Channel", "Round", "Purpose", "Subject", "Summary", ""], sorted.map((m) => [m.date, dealer_name(m.dealer_id), m.direction, m.channel, m.round, PURPOSE_LABELS[m.purpose] || m.purpose, m.subject, m.summary, raw(row_buttons("messages", m.id))]))}`;
   },
 
   drafts() {
@@ -346,7 +422,7 @@ const views = {
     <form id="settings_form"><div id="settings_errors"></div>${section("buyer")}${section("preferences")}${section("rounds")}
     <button class="primary" type="submit">Save settings</button> <span id="settings_saved" class="muted"></span></form>
     <h2>Vehicles</h2><div class="toolbar"><span class="muted">Target and walk-away OTD drive the colors on the offers page.</span><span class="spacer"></span><button class="primary" data-add="vehicles">Add vehicle</button></div>
-    ${table_html(["Id", "Vehicle", "Rank", "Base MSRP", "Target OTD", "Walk-away OTD", ""], state.vehicles.map((v) => [v.id, vehicle_label(v.id), v.rank, num(money(v.base_msrp)), num(money(v.target_otd)), num(money(v.walk_away_otd)), raw(row_buttons("vehicles", v.id))]))}
+    ${table_html("vehicles", ["Id", "Vehicle", "Rank", "Base MSRP", "Target OTD", "Walk-away OTD", ""], state.vehicles.map((v) => [v.id, vehicle_label(v.id), v.rank, num(money(v.base_msrp), number_or_null(v.base_msrp)), num(money(v.target_otd), number_or_null(v.target_otd)), num(money(v.walk_away_otd), number_or_null(v.walk_away_otd)), raw(row_buttons("vehicles", v.id))]))}
     <h2>Export</h2><p><a class="btn" href="/api/export.zip">Download all tables as CSV (zip)</a></p>`;
   },
 };
@@ -380,9 +456,9 @@ function dealer_drafts_html(dealer_id) {
   return `<div style="margin-top:.4rem"><span class="muted">Drafts:</span> ${mine.map((x) => `<a href="#/drafts" class="tag">round ${esc(x.round)}: ${esc(x.status)}</a>`).join(" ")}</div>`;
 }
 
-function actions_table(actions) {
+function actions_table(key, actions) {
   const rows = actions.map((a) => [a.round, dealer_name(a.dealer_id), a.kind.replace(/_/g, " "), a.text]);
-  return table_html(["Round", "Dealer", "Kind", "What to do"], rows);
+  return table_html(key, ["Round", "Dealer", "Kind", "What to do"], rows);
 }
 
 function setting_input(section, key, value) {
@@ -493,6 +569,14 @@ async function refresh() {
 }
 
 document.addEventListener("change", async (event) => {
+  const key = event.target.dataset?.sort_menu;
+  if (key !== undefined) {
+    const [direction, ...column] = event.target.value.split(":");
+    if (direction) sorts[key] = { column: column.join(":"), direction: Number(direction) };
+    else delete sorts[key];
+    render_keeping_focus(event.target, "[data-sort_menu]");
+    return;
+  }
   const path = event.target.dataset?.draft_status;
   if (!path) return;
   try { await api("PATCH", `/drafts/${path.split("/").map(encodeURIComponent).join("/")}`, { status: event.target.value }); await refresh(); }
@@ -502,7 +586,11 @@ document.addEventListener("change", async (event) => {
 document.addEventListener("click", async (event) => {
   const target = event.target.closest("button");
   if (!target) return;
-  if (target.id === "new_draft") {
+  if (target.dataset.sort !== undefined) {
+    const { sort, column, direction } = target.dataset;
+    sorts[sort] = { column, direction: Number(direction) };
+    render_keeping_focus(target, `[data-sort="${CSS.escape(sort)}"][data-column="${CSS.escape(column)}"]`);
+  } else if (target.id === "new_draft") {
     const dealer_id = document.getElementById("new_draft_dealer").value;
     if (!dealer_id) { show_errors(document.getElementById("drafts_errors"), ["Pick a dealer first."]); return; }
     try { await api("POST", "/drafts", { dealer_id }); await refresh(); }

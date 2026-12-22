@@ -26,6 +26,9 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 // Listing photos past these go in an even grid below, or the wide first column would repeat on every row.
 const LEAD_PICTURES = 3;
 let car_filter = "all";
+// "" is every model. No vehicle id can be NO_MODEL.
+let car_model = "";
+const NO_MODEL = "?";
 let show_same = false;
 
 const car_token = (id) => `car-${id}`;
@@ -145,13 +148,28 @@ function compare_photo(s) {
 
 /* ---------- list ---------- */
 
-function car_table(cars) {
-  return `<table class="car_table stack"><colgroup><col style="width:92px"><col style="width:112px"><col style="width:22%"><col style="width:14%"><col style="width:15%"><col style="width:10%"><col style="width:10%"><col></colgroup><thead><tr><th></th><th>Photo</th><th>Car</th><th>Dealer</th><th>Out the door</th><th>Advertised</th><th>MSRP</th><th>Availability</th></tr></thead><tbody>${cars.map((car) => {
+// `mixed_models` is the Cars page, whose one table holds every model, so each row names its own.
+function car_table(cars, mixed_models = false) {
+  const offer_price = (car) => headline(car)?.otd_number;
+  const model_name = (car) => (model_of(car.vehicle_id) ? vehicle_label(car.vehicle_id) : "");
+  const columns = [
+    { label: "" }, { label: "Photo" },
+    { label: "Car", value: (car) => (!mixed_models ? car_name(car) : model_name(car) && `${model_name(car)} ${car_name(car)}`) },
+    { label: "Dealer", value: (car) => dealer_name(car.dealer_id || car.quoted_by) },
+    { label: "Out the door", value: offer_price },
+    { label: "Advertised", value: (car) => car.advertised },
+    { label: "MSRP", value: (car) => car.msrp },
+    { label: "Availability", value: (car) => (car.availability ? AVAILABILITY[car.availability]?.[1] || car.availability : null) },
+  ];
+  // The server sends the Cars page its cars cheapest first; see _price_order.
+  const sorted = mixed_models ? sort_table("cars", columns, cars, { column: "Out the door", direction: 1 }) : sort_table("model_cars", columns, cars);
+  const model_line = (car) => `<div class="small">${model_name(car) ? `<a href="${model_href(car.vehicle_id)}">${esc(model_name(car))}</a>` : muted("Model not recorded")}</div>`;
+  return `${sorted.menu}<table class="car_table stack"><colgroup><col style="width:92px"><col style="width:112px"><col style="width:22%"><col style="width:14%"><col style="width:15%"><col style="width:10%"><col style="width:10%"><col></colgroup><thead><tr>${sorted.heads}</tr></thead><tbody>${sorted.items.map((car) => {
     const offer = headline(car);
     const packages = car.specs.packages?.value;
     return `<tr><td class="pick"><label title="Compare">${pick_box(car_token(car.id), car_name(car))}</label>${star(car)}</td>
       <td class="thumb">${list_thumb(car)}</td>
-      <td class="name"><a class="car_name" href="${car_href(car.id)}">${esc(car_name(car))}</a>${packages ? `<div class="small">${esc(packages)}</div>` : ""}<div class="small muted">${esc(vin_tail(car.id))}${incomplete_tag(car)}</div></td>
+      <td class="name">${mixed_models ? model_line(car) : ""}<a class="car_name" href="${car_href(car.id)}">${esc(car_name(car))}</a>${packages ? `<div class="small">${esc(packages)}</div>` : ""}<div class="small muted">${esc(vin_tail(car.id))}${incomplete_tag(car)}</div></td>
       <td data-label="Dealer"><span>${dealer_html(car)}</span></td>
       <td data-label="Out the door"><span>${offer ? otd_price(offer) : muted("No quote yet")}</span></td>
       <td data-label="Advertised"><span>${car.advertised === null ? unknown() : money(car.advertised)}</span></td>
@@ -160,39 +178,59 @@ function car_table(cars) {
   }).join("")}</tbody></table>`;
 }
 
-function model_block(key, title_html, cars, extra) {
-  const passes = { all: () => true, favorites: (c) => c.interest === "favorite", for_sale: (c) => c.availability === "for_sale" }[car_filter];
-  const shown = cars.filter(passes);
-  const live = shown.filter((c) => c.interest !== "ruled_out" && c.availability !== "sold");
-  const aside = shown.filter((c) => !live.includes(c));
-  const none = cars.length ? "No cars match this filter." : "No cars with a VIN yet.";
-  return `<div class="model_head">${title_html}</div>
-    ${live.length ? car_table(live) : aside.length ? "" : `<p class="muted">${none}</p>`}
-    ${extra}
-    ${aside.length ? fold(key, `${aside.length} sold or ruled out`, car_table(aside)) : ""}`;
+const loose_count = (n) => `${n} offer${n > 1 ? "s" : ""} without a VIN`;
+
+// What the list says about one model: in full above the list when it is picked, else on one line.
+function model_summary(model) {
+  const vehicle = by_id(state.vehicles, model.id);
+  const best = offer_of(model.best_offer);
+  return `<span class="muted">${vehicle.rank ? `Your rank ${esc(vehicle.rank)}` : "Not ranked"}</span>
+    <span class="muted">Lowest written price ${best ? `<strong>${money(best.otd_number)}</strong>${best.car_sold ? ' <span class="tag bad">car sold</span>' : ""}` : "none yet"}</span>
+    <label class="small check">${pick_box(model_token(model.id), vehicle_label(model.id))} Compare the model</label>`;
+}
+
+const model_link = (model) => `<a href="${model_href(model.id)}">${esc(vehicle_label(model.id))}</a>`;
+
+function picked_model_head(model) {
+  const loose = model.loose_offer_ids.map(offer_of);
+  const loose_text = loose.map((o) => `${esc(dealer_name(o.dealer_id))} ${o.otd_number === null ? "(no total)" : money(o.otd_number)}`).join(", ");
+  return `<div class="model_head"><h2>${model_link(model)}</h2>${model_summary(model)}</div>
+    ${loose.length ? `<p class="small muted">${loose_count(loose.length)}: ${loose_text}. <a href="${model_href(model.id)}">See the model page</a></p>` : ""}`;
+}
+
+function models_overview() {
+  if (!state.models.length) return "";
+  return `<ul class="card model_list">${state.models.map((model) => {
+    const loose = model.loose_offer_ids.length;
+    return `<li><strong>${model_link(model)}</strong>${model_summary(model)}${loose ? `<a class="small" href="${model_href(model.id)}">${loose_count(loose)}</a>` : ""}</li>`;
+  }).join("")}</ul>`;
 }
 
 function list_view() {
   const chip = (id, text) => `<button data-filter="${id}" class="${car_filter === id ? "on" : ""}">${text}</button>`;
-  const blocks = state.models.map((model) => {
-    const vehicle = by_id(state.vehicles, model.id);
-    const best = offer_of(model.best_offer);
-    const loose = model.loose_offer_ids.map(offer_of);
-    const loose_text = loose.map((o) => `${esc(dealer_name(o.dealer_id))} ${o.otd_number === null ? "(no total)" : money(o.otd_number)}`).join(", ");
-    return model_block(model.id,
-      `<h2><a href="${model_href(model.id)}">${esc(vehicle_label(model.id))}</a></h2>
-       <span class="muted">${vehicle.rank ? `Your rank ${esc(vehicle.rank)}` : "Not ranked"}</span>
-       <span class="muted">Lowest written price ${best ? `<strong>${money(best.otd_number)}</strong>${best.car_sold ? ' <span class="tag bad">car sold</span>' : ""}` : "none yet"}</span>
-       <label class="small check">${pick_box(model_token(model.id), vehicle_label(model.id))} Compare the model</label>`,
-      model.car_ids.map(car_of),
-      loose.length ? `<p class="small muted">${loose.length} offer${loose.length > 1 ? "s" : ""} without a VIN: ${loose_text}. <a href="${model_href(model.id)}">See the model page</a></p>` : "");
-  });
-  const orphans = state.cars.filter((c) => !model_of(c.vehicle_id));
-  if (orphans.length) blocks.push(model_block("none", "<h2>Model not recorded</h2>", orphans, ""));
+  const orphan = (c) => !model_of(c.vehicle_id);
+  if (car_model && car_model !== NO_MODEL && !model_of(car_model)) car_model = "";
+  const option = (id, text) => `<option value="${esc(id)}" ${car_model === id ? "selected" : ""}>${esc(text)}</option>`;
+  const options = [
+    option("", "All models"), ...state.models.map((m) => option(m.id, vehicle_label(m.id))),
+    car_model === NO_MODEL || state.cars.some(orphan) ? option(NO_MODEL, "Model not recorded") : "",
+  ];
+  const passes = { all: () => true, favorites: (c) => c.interest === "favorite", for_sale: (c) => c.availability === "for_sale" }[car_filter];
+  const in_model = (c) => !car_model || (car_model === NO_MODEL ? orphan(c) : c.vehicle_id === car_model);
+  const shown = state.cars.filter((c) => in_model(c) && passes(c));
+  const live = shown.filter((c) => c.interest !== "ruled_out" && c.availability !== "sold");
+  const aside = shown.filter((c) => !live.includes(c));
+  const filtered = car_model || car_filter !== "all";
+  const nothing = filtered
+    ? '<div class="card"><p class="muted">No cars match these filters.</p><button data-clear_filters>Show all cars</button></div>'
+    : '<p class="muted">No cars yet. A VIN on any offer shows up here.</p>';
   return `<h1>Cars</h1>
     <div class="toolbar"><div class="chips">${chip("all", "All")}${chip("favorites", "Favorites")}${chip("for_sale", "For sale")}</div>
+      <select class="model_filter" data-car_model aria-label="Model">${options.join("")}</select>
       <span class="spacer"></span><button class="primary" data-add_car>Add a car</button></div>
-    ${blocks.join("") || '<p class="muted">No cars yet. A VIN on any offer shows up here.</p>'}`;
+    ${!car_model ? models_overview() : car_model === NO_MODEL ? "" : picked_model_head(model_of(car_model))}
+    ${live.length ? car_table(live, true) : aside.length ? "" : nothing}
+    ${aside.length ? fold("cars:aside", `${aside.length} sold or ruled out`, car_table(aside, true)) : ""}`;
 }
 
 /* ---------- one car, one model ---------- */
@@ -237,10 +275,10 @@ function spec_table(subject, is_car) {
 
 function offers_on(ids) {
   if (!ids.length) return '<p class="muted">No offers yet.</p>';
-  return table_html(["Dealer", "Out the door", "Advertised", "Round", "Date"], ids.map(offer_of).map((o) => [
-    raw(`<span class="car_name">${esc(dealer_name(o.dealer_id))}</span>`),
-    raw(o.otd_number === null ? muted("No total") + ` ${kind_tag(o)}` : otd_price(o)),
-    raw(o.advertised_price ? money(o.advertised_price) : unknown("Not given")),
+  return table_html("car_offers", ["Dealer", "Out the door", "Advertised", "Round", "Date"], ids.map(offer_of).map((o) => [
+    raw(`<span class="car_name">${esc(dealer_name(o.dealer_id))}</span>`, dealer_name(o.dealer_id)),
+    raw(o.otd_number === null ? muted("No total") + ` ${kind_tag(o)}` : otd_price(o), o.otd_number),
+    raw(o.advertised_price ? money(o.advertised_price) : unknown("Not given"), number_or_null(o.advertised_price)),
     o.round || raw(unknown()), o.date || raw(unknown()),
   ]), "stack");
 }
@@ -510,6 +548,11 @@ async function set_interest(id, value) {
 const compare_address = (tokens) => `#/compare/${tokens.join(",")}`;
 
 document.addEventListener("change", (event) => {
+  if (event.target.dataset?.car_model !== undefined) {
+    car_model = event.target.value;
+    render_keeping_focus(event.target, "[data-car_model]");
+    return;
+  }
   const token = event.target.dataset?.pick;
   if (!token) return;
   toggle_pick(token);
@@ -536,7 +579,13 @@ document.addEventListener("click", (event) => {
   else if (d.edit_car) car_form(car_of(d.edit_car));
   else if (d.car_notes) car_fields_form("Edit notes", car_of(d.car_notes), ["notes"]);
   else if (d.car_opinion) car_fields_form("Edit pros, cons and test drive", car_of(d.car_opinion), ["pros", "cons", "drive_notes"]);
-  else if (d.filter) { car_filter = d.filter; render(); }
+  else if (d.filter) { car_filter = d.filter; render_keeping_focus(button, "[data-filter]"); }
+  else if (d.clear_filters !== undefined) {
+    car_filter = "all";
+    car_model = "";
+    render();
+    document.querySelector('[data-filter="all"]').focus();
+  }
   else if (d.toggle) { toggle_pick(d.toggle); render(); }
   else if (d.drop) location.hash = compare_address([...picked].filter((t) => t !== d.drop));
   else if (d.toggle_same !== undefined) { show_same = !show_same; render(); }

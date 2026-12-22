@@ -7,6 +7,11 @@
 .chips button.on { background: #e6effb; border-color: var(--accent); color: var(--accent); }
 .model_head { display: flex; gap: .3rem .9rem; align-items: baseline; flex-wrap: wrap; margin: 1.4rem 0 .5rem; }
 .model_head h2 { margin: 0; }
+.toolbar .model_filter { width: auto; max-width: 100%; min-height: 36px; }
+.model_list { list-style: none; }
+.model_list li { display: flex; gap: .2rem .9rem; align-items: baseline; flex-wrap: wrap; }
+.model_list li + li { margin-top: .5rem; }
+.model_list label { margin: 0; }
 .star { border: 0; background: none; font-size: 1.25rem; line-height: 1; padding: .2rem .4rem; color: #98a2b3; min-height: 36px; }
 .star.on { color: #b7791f; }
 .car_table { table-layout: fixed; }
@@ -72,6 +77,7 @@ main.with_tray { padding-bottom: 7rem; }
 @media (max-width: 1099px) {
   .car_table { max-width: 616px; background: none; }
   .car_table thead { display: none; }
+  .sort_menu:has(+ .car_table) { display: flex; align-items: center; gap: .5rem; white-space: nowrap; max-width: 616px; }
   .car_table, .car_table tbody, .car_table tr, .car_table td { display: block; }
   .car_table tr { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin-bottom: .6rem; padding: .4rem .6rem; position: relative; }
   .car_table td { border: 0; padding: .15rem 0; }
@@ -87,7 +93,8 @@ main.with_tray { padding-bottom: 7rem; }
   .topbar nav a { white-space: nowrap; }
   .two_col { grid-template-columns: minmax(0, 1fr); }
   .facts { grid-template-columns: 1fr 1fr; }
-  .toolbar > .chips { flex: 1 1 100%; }
+  .toolbar > .chips, .toolbar > .model_filter { flex: 1 1 100%; }
+  .toolbar .model_filter { min-height: 44px; }
   .toolbar > .spacer { display: none; }
   .toolbar > .star { flex: none; }
   .stack thead { display: none; }

@@ -78,6 +78,18 @@ class ListingTests(CarTestCase):
         suv = next(m for m in state["models"] if m["id"] == "suv")
         self.assertEqual(len(suv["loose_offer_ids"]), 2)
 
+    def test_cars_are_listed_by_the_price_the_list_shows_for_each(self):
+        written, spoken, advertised = "5XYEXAMPLE0000001", "5XYEXAMPLE0000002", "5XYEXAMPLE0000003"
+        unpriced = "5XYEXAMPLE0000000"
+        self.offer(vin=written, otd="32000")
+        self.offer(vin=spoken, otd="31000", otd_kind="estimate")
+        self.offer(vin=advertised, otd="", otd_kind="advertised", advertised_price="20000")
+        self.ws.save_car(unpriced, {"interest": "favorite"})
+        # A quote nobody can cite still sorts by its number, and cars with no number come last.
+        self.assertEqual(
+            [c["id"] for c in state_of(self.ws)["cars"]], [spoken, written, advertised, unpriced]
+        )
+
     def test_unrecorded_facts_stay_unknown(self):
         self.offer()
         car = car_of(self.ws, VIN)
