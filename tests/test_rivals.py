@@ -133,7 +133,9 @@ class VisitRoundTests(RivalTestCase):
     def test_the_follow_up_cites_a_lower_price_with_its_condition(self):
         self.offer(BETA, 31000)
         self.offer(ALPHA, 32000)
-        self.assertIn("$31,000.00 (without financing through the dealer)", self.context(ALPHA)["draft"])
+        self.assertIn(
+            "$31,000.00 (without financing through the dealer who quoted it)", self.context(ALPHA)["draft"]
+        )
 
 
 class FinancingTests(RivalTestCase):
@@ -148,7 +150,7 @@ class FinancingTests(RivalTestCase):
         self.assertIn("price depends on financing", text[financed:])
         action = self.actions(BETA)["counter"]["text"]
         self.assertIn("$30,000.00 without a financing condition", action)
-        self.assertIn("$29,000.00 only with financing through the dealer", action)
+        self.assertIn("$29,000.00 only with financing through the dealer who quoted it", action)
 
     def test_a_financed_price_above_the_plain_one_is_not_cited(self):
         self.offer(ALPHA, 30000)
@@ -167,7 +169,7 @@ class FinancingTests(RivalTestCase):
         self.assertEqual(self.cited(BETA), [(29000.0, "with")])
         context = self.context(BETA)
         self.assertIn("price depends on financing", context["draft"])
-        self.assertIn("with financing through the dealer", context["values"]["best_otd"])
+        self.assertIn("with financing through the dealer who quoted it", context["values"]["best_otd"])
 
     def test_a_plain_price_undercuts_a_financed_one(self):
         self.offer(ALPHA, 30000)
@@ -258,9 +260,9 @@ class SupersededTests(RivalTestCase):
 class LowestDealerTests(RivalTestCase):
     def setUp(self):
         super().setUp()
-        self.offer(ALPHA, 30000, vin="5XYEXAMPLE0000001")
-        self.offer(BETA, 31000)
-        self.offer(GAMMA, 28000, "dealer_financing")
+        self.offer(ALPHA, 30000, vin="5XYEXAMPLE0000001", date="2027-03-01")
+        self.offer(BETA, 31000, date="2027-03-01")
+        self.offer(GAMMA, 28000, "dealer_financing", date="2027-03-01")
 
     def test_no_price_and_no_hint_reaches_the_lowest_dealer(self):
         context = self.context(ALPHA)
@@ -304,6 +306,25 @@ class LowestDealerTests(RivalTestCase):
                     result = analysis.visit_decision(self.ws, ALPHA, request, words)
                     self.assertEqual(result["beat_on_screen"] is not None, shown)
 
+    def test_the_visit_pushes_the_lowest_dealer_once_with_the_buyers_own_number(self):
+        self.ws.update_row("offers", "o1", {"sale_price": "30000"})
+        self.ws.update_row("vehicles", "ex", {"target_otd": "29000"})
+        words = export.load_tactics_data()["visit_lines"]
+        line = {"category": "price", "label": "Sale price", "amount": 30000}
+        request = {"offer_id": "o1", "paperwork": [line]}
+        result = analysis.visit_decision(self.ws, ALPHA, request, words)
+        self.assertEqual((result["code"], result["push_line"]), ("push", words["push_no_rival"]))
+        for hint in ("other", "lower", "31,000", "29,000", "target"):
+            self.assertNotIn(hint, result["why"])
+        result = analysis.visit_decision(self.ws, ALPHA, {**request, "pushed": True}, words)
+        self.assertEqual(result["code"], "your_call")
+
+    def test_a_new_total_hides_the_higher_price_until_its_lines_are_copied(self):
+        self.ws.update_row("offers", "o1", {"otd": "31200", "sale_price": "30500", "add_ons": "Tint:700"})
+        words = export.load_tactics_data()["visit_lines"]
+        result = analysis.visit_decision(self.ws, ALPHA, {"offer_id": "o1", "new_total": 31100}, words)
+        self.assertIsNone(result["beat_on_screen"])
+
     def test_someone_going_lower_makes_the_confirmed_dealer_due_a_counter(self):
         self.message(ALPHA, "in", "2027-03-02", "1")
         self.message(ALPHA, "out", "2027-03-03")
@@ -342,13 +363,33 @@ class ConfirmedLaterTests(RivalTestCase):
         self.assertNotIn("counter", self.actions(BETA))
 
 
+class UndatedOfferTests(RivalTestCase):
+    def test_a_request_for_a_price_is_not_a_counter_to_prices_without_a_date(self):
+        self.message(BETA, "out", "2027-03-02", summary="Asked for an itemized total")
+        self.offer(ALPHA, 30000)
+        self.offer(BETA, 31000)
+        self.assertIn("counter", self.actions(BETA))
+        self.message(ALPHA, "in", "2027-03-04")
+        self.message(BETA, "in", "2027-03-04")
+        self.assertIn("counter", self.actions(BETA))
+        self.message(BETA, "out", "2027-03-05", summary="Sent our number")
+        self.assertNotIn("counter", self.actions(BETA))
+
+    def test_an_undated_price_keeps_a_possibly_missed_counter_listed_in_round_three(self):
+        self.offer(ALPHA, 30000)
+        self.offer(BETA, 31000)
+        self.message(BETA, "out", "2027-03-05", "3")
+        self.ws.set_setting("rounds.current", 3)
+        self.assertIn("counter", self.actions(BETA))
+
+
 class TwoCarTests(RivalTestCase):
     def setUp(self):
         super().setUp()
-        self.offer(ALPHA, 30000)
-        self.offer(ALPHA, 28000, vehicle="lx")
-        self.offer(BETA, 29000)
-        self.offer(GAMMA, 27000, vehicle="lx")
+        self.offer(ALPHA, 30000, date="2027-03-01")
+        self.offer(ALPHA, 28000, vehicle="lx", date="2027-03-01")
+        self.offer(BETA, 29000, date="2027-03-01")
+        self.offer(GAMMA, 27000, vehicle="lx", date="2027-03-01")
 
     def counters(self):
         return [a["text"] for a in self.state()["actions"] if a["dealer_id"] == ALPHA]
@@ -374,8 +415,8 @@ class TwoCarTests(RivalTestCase):
             )
         self.ws.delete_row("offers", "o2")
         for vehicle_id in ("exl", "old"):
-            self.offer(ALPHA, 30000, vehicle=vehicle_id)
-            self.offer(BETA, 29000, vehicle=vehicle_id)
+            self.offer(ALPHA, 30000, vehicle=vehicle_id, date="2027-03-01")
+            self.offer(BETA, 29000, vehicle=vehicle_id, date="2027-03-01")
         for named, left in (("2027 Kia Sportage EX-L", 2), ("2026 Kia Sportage EX", 1)):
             self.message(ALPHA, "out", "2027-03-05", subject=f"Re: {named} out-the-door price")
             counters = self.counters()
@@ -384,7 +425,7 @@ class TwoCarTests(RivalTestCase):
 
     def test_a_dealer_with_one_quote_is_not_countered_by_a_message_about_another_car(self):
         self.message(BETA, "in", "2027-03-01", "1")
-        self.offer(GAMMA, 28500)
+        self.offer(GAMMA, 28500, date="2027-03-01")
         self.message(BETA, "out", "2027-03-05", summary="Counter on the 2027 Kia Sportage LX")
         self.assertIn("counter", self.actions(BETA))
         self.message(BETA, "out", "2027-03-06", summary="Counter at the lower price")
@@ -458,6 +499,15 @@ class WhoOwesTests(RivalTestCase):
         self.ws.set_setting("buyer.deadline", "2027-03-12")
         self.assertIn("ask_itemized", self.actions(ALPHA))
 
+    def test_a_new_round_may_be_opened_while_an_older_answer_is_owed(self):
+        self.offer(ALPHA, 30000, date="2027-03-01")
+        self.message(ALPHA, "out", "2027-03-02", "1")
+        self.message(BETA, "out", "2027-03-02", "1")
+        self.assertEqual(set(self.actions(ALPHA)), {"confirm_quote"})
+        self.assertEqual(set(self.actions(BETA)), {"ask_itemized"})
+        self.message(BETA, "out", "2027-03-05", "2")
+        self.assertEqual(self.actions(BETA), {})
+
     def test_follow_up_names_the_date_and_waits_a_day_after_a_message(self):
         self.ws.set_setting("rounds.current", 3)
         self.ws.set_setting("rounds.due_3", "2027-03-12")
@@ -491,7 +541,7 @@ class TemplateTests(RivalTestCase):
         self.offer(BETA, 31000, "dealer_financing")
         self.assertEqual(
             self.context(BETA)["draft"],
-            "$29,000.00 (with financing through the dealer) on a comparable vehicle",
+            "$29,000.00 (with financing through the dealer who quoted it) on a comparable vehicle",
         )
         self.assertIn("could you confirm", self.context(ALPHA)["draft"])
 

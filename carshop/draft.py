@@ -12,8 +12,8 @@ from carshop.workspace import CONFIRM_TEMPLATE, WEB_FORM_TEMPLATE, Workspace
 NO_CITABLE = "(no citable offer yet)"
 
 _DEALER_FACING_CONDITION = {
-    "without": "that price doesn't depend on financing through the dealer",
-    "with": "that price depends on financing through the dealer",
+    "without": "that price doesn't depend on financing through the dealer who quoted it",
+    "with": "that price depends on financing through the dealer who quoted it",
 }
 
 
@@ -24,7 +24,7 @@ def fill_template(template: str, values: dict[str, str]) -> str:
 
 def _price(offer: dict) -> str:
     """The number with its condition, for templates that print it alone."""
-    return f"${offer['otd_number']:,.2f} ({offer['financing']} financing through the dealer)"
+    return f"${offer['otd_number']:,.2f} ({offer['financing']} financing through the dealer who quoted it)"
 
 
 def _cited_offers(cite: list[dict], vehicle: str) -> str:
