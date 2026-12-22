@@ -34,7 +34,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 - `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI.
 - `cars.csv`: one row per VIN with its lot, listing link, availability, favorite or ruled out, your pros, cons and test drive notes, and general notes. `specs.csv`: one fact per row about a car or a model, with its source and an optional note. Both appear on the first save; a workspace without them works as it is.
 - `pictures.csv` and `pictures/`: one row per picture of a car or a model, and the files, named by the tool. Both appear on the first add; a workspace without them works as it is.
-- `templates/round-1.md` to `round-4.md`: message templates; a workspace copy wins over `carshop/data/templates/`.
+- `templates/round-1.md` to `round-4.md`, `round-2-confirm.md` (for a dealer nobody undercuts) and `web-form.md` (the short first message for a dealer's form): message templates; a workspace copy wins over `carshop/data/templates/`.
 
 ## CLI reference
 
@@ -43,7 +43,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 | `init [--sample]` | create a workspace |
 | `status` | rounds, offers against target and walk-away, trade value |
 | `next` | outstanding actions |
-| `context <dealer id> [--round N] [--json]` | facts to cite and the filled round template |
+| `context <dealer id> [--round N] [--vehicle ID] [--json]` | facts to cite and the filled round template |
 | `config get [key]`, `config set key value` | settings as `section.key` |
 | `round advance` | move to the next round |
 | `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`, `cars`, `specs`) with `key=value` fields; `set specs` is refused, use `specs set` |
@@ -54,7 +54,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 | `export csv [--out PATH]` | every table to CSV in a folder or `.zip`, without the picture files |
 | `brief <dealer id> [--json]` | the desk cheatsheet as text |
 | `drafts list [--round N] [--dealer ID] [--status S]` | email and phone-script drafts, with problems flagged |
-| `drafts new <dealer id> [--round N] [--reply-to ID]` | write the dealer's round draft from the template |
+| `drafts new <dealer id> [--round N] [--vehicle ID] [--reply-to ID]` | write the dealer's round draft from the template |
 | `drafts show <path>`, `drafts set <path> key=value...`, `drafts args <path>` | print a draft; change tracking fields or status; print the fields a mail tool's draft command takes |
 
 ## Drafts
@@ -123,13 +123,12 @@ The tool runs on any machine that has the workspace: a laptop, or an always-on h
 
 ## The method
 
-1. **Round 1:** ask every dealer for a written itemized OTD on a specific VIN (a buyer's order ideally), every incentive by name, with and without finance-only rebates, no add-ons.
-2. **Round 2:** tell each dealer you hold a written OTD of a given number on a comparable vehicle (never naming the rival) and ask them to beat it in writing.
-3. **Round 3:** a sealed bid: best and final written OTD by a deadline; sign with the lowest.
-4. **Round 4 (standard, skippable):** go in with the best written number, check every line, test drive, push once, and walk out if they will not beat it; ask for their in-store number as a buyer's order by email and compare it in one short extra round.
-4. **Visit:** only the winner, with a signed buyer's order; check the paperwork line by line.
+1. **Round 1:** ask every dealer for a written itemized OTD on a specific VIN (a buyer's order ideally), every incentive by name, with and without finance-only rebates, the financing terms and the window sticker, no add-ons.
+2. **Round 2:** give every dealer who sent a price, however high, the lowest written OTD you hold on the same model and trim (never naming the rival) and ask them to beat it in writing. The dealer who is already lowest only confirms their quote.
+3. **Round 3:** ask each dealer for their best written OTD by a deadline, and use the totals to choose which dealer to visit.
+4. **Round 4, the visit (standard, skippable):** go to the chosen dealer with the written number and check every line of the buyer's order against it. Test drive, then push once: with another dealer's lower price if there is one, otherwise with your own number and an offer to sign today. Buy at the written price or leave; if you leave, ask for their in-store number as a buyer's order by email and compare it in one short extra round.
 
-Rules: only written numbers are cited; never reveal how you will pay until the OTD is locked; no add-ons or nonrefundable deposits; trade-in only after the OTD is locked, against instant offers and a private-sale estimate. Cast a wide dealer pool (about 10 per brand) and stay flexible on color. Phone scripts for each round, tactic cards and the wording of visit mode and the cheatsheet live in `carshop/data/tactics.json`; edit it there.
+Rules: only written numbers are cited, and only for the same car; a dealer who owes you an answer is left to chase you until a deadline is close; never reveal how you will pay until the OTD is locked; no add-ons or nonrefundable deposits; trade-in only after the OTD is locked, against instant offers and a private-sale estimate. Cast a wide dealer pool (about 10 per brand) and stay flexible on color. Phone scripts for each round, tactic cards and the wording of visit mode and the cheatsheet live in `carshop/data/tactics.json`; edit it there.
 
 ## Using it with Claude Code
 
