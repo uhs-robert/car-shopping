@@ -848,8 +848,8 @@ def default_quote(offers: list[dict]) -> dict | None:
     """The offer a visit is checked against: the latest itemized one, else the latest written one."""
     written = [o for o in offers if is_written_quote(o)]
     pool = [o for o in written if o.get("otd_kind") == "itemized"] or written
-    # The sort is stable, so offers of one date keep their row order and the later row wins.
-    return sorted(pool, key=lambda o: o.get("date") or "")[-1] if pool else None
+    # The order current_offers uses, so a visit is never checked against a quote that was replaced.
+    return _in_log_order(pool, "date", "round")[-1] if pool else None
 
 
 def dollars(amount: float) -> str:
