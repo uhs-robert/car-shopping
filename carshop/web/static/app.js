@@ -59,6 +59,23 @@ function citable_tag(level) {
   const text = { signed: "signed - citable", written: "written - citable", none: "not citable" }[level] || level;
   return `<span class="tag ${cls}">${esc(text)}</span>`;
 }
+// An itemized price is cited only once it is known whether it needs the dealer's financing.
+function financing_tag(o) {
+  if (o.otd_kind !== "itemized") return "";
+  const [cls, text] = { without: ["", "no financing needed"], with: ["warn", "needs their financing"] }[o.financing] || ["bad", "ask: needs financing?"];
+  return `<span class="tag ${cls}">${text}</span>`;
+}
+function waiting_tag(dealer_id) {
+  const w = state.waiting[dealer_id];
+  if (!w) return "";
+  return `<span class="tag ${w.owes === "buyer" ? "warn" : ""}">${w.owes === "buyer" ? "you owe a reply" : "they owe a reply"} since ${esc(w.since || "an undated message")}</span>`;
+}
+function waiting_html() {
+  const names = (owes) => Object.entries(state.waiting).filter(([, w]) => w.owes === owes)
+    .map(([id, w]) => `<li>${esc(dealer_name(id))} <span class="muted">since ${esc(w.since || "an undated message")}</span></li>`).join("");
+  const card = (owes, title) => `<div class="card"><div class="muted">${title}</div>${names(owes) ? `<ul>${names(owes)}</ul>` : '<div class="muted">Nobody</div>'}</div>`;
+  return `<h2>Who owes the next reply</h2><div class="grid">${card("buyer", "You owe")}${card("dealer", "They owe")}</div>`;
+}
 function msrp_tag(o) {
   const basis = `<span class="tag ${o.msrp_source === "sticker" ? "good" : ""}">${esc(o.discount_basis)}</span>`;
   const flag = o.msrp_flag ? ` <span class="tag bad" title="${esc(o.msrp_note)}">MSRP mismatch</span>` : "";
@@ -110,7 +127,7 @@ const views = {
     <div class="grid">
       <div class="card"><div class="muted">Best offer (lowest citable OTD)</div>
         ${best ? `<div class="big">${money(best.otd_number)}</div><div>${esc(dealer_name(best.dealer_id))} - ${esc(vehicle_label(best.vehicle_id))}</div>
-        <div>${citable_tag(best.citable)} ${target_tag(best.target_status)}</div>
+        <div>${citable_tag(best.citable)} ${financing_tag(best)} ${target_tag(best.target_status)}</div>
         <div class="muted">${money(best.discount)} (${pct(best.discount_pct)}) ${esc(best.discount_basis)}</div>${best.msrp_flag ? `<div>${msrp_tag(best)}</div>` : ""}${sold_notice(best)}` : '<div class="muted">None yet. Only signed or written itemized offers can be the best offer.</div>'}
       </div>
       <div class="card"><div class="muted">Deadline</div><div class="big">${esc(state.config.buyer.deadline || "not set")}</div><div class="muted">Today ${esc(state.today)}</div></div>
@@ -125,7 +142,8 @@ const views = {
       </div>
     </div>
     <h2>Next actions</h2>${actions_table(state.actions.slice(0, 8))}
-    ${state.actions.length > 8 ? '<p><a href="#/actions">All actions</a></p>' : ""}`;
+    ${state.actions.length > 8 ? '<p><a href="#/actions">All actions</a></p>' : ""}
+    ${waiting_html()}`;
   },
 
   offers() {
@@ -135,7 +153,7 @@ const views = {
       i === null ? "-" : i + 1, dealer_name(o.dealer_id), raw(`${esc(vehicle_label(o.vehicle_id))}<div>${offer_car_link(o)}</div>`),
       { num: true, html: esc(money(o.otd_number)) + (o.car_sold && o.otd_number !== null ? '<div><span class="tag bad">car sold</span></div>' : "") },
       num(o.discount === null || o.discount === undefined ? "" : money(o.discount)), num(pct(o.discount_pct)), raw(msrp_tag(o)),
-      raw(citable_tag(o.citable)), raw(target_tag(o.target_status)), o.round, o.date, raw(row_buttons("offers", o.id)),
+      raw(o.superseded ? '<span class="tag">replaced by a later quote</span>' : `<div>${citable_tag(o.citable)}</div>${financing_tag(o)}`), raw(target_tag(o.target_status)), o.round, o.date, raw(row_buttons("offers", o.id)),
     ];
     return `<h1>Offers</h1>
     ${sold_notice(by_id(state.offers, state.best.overall))}
@@ -154,7 +172,7 @@ const views = {
       }).join("");
       const contact = [d.email && `<a href="mailto:${esc(d.email)}">${esc(d.email)}</a>`, d.phone && `<a href="tel:${esc(d.phone)}">${esc(d.phone)}</a>`, d.form_url && (/^https?:\/\//i.test(d.form_url) ? `<a href="${esc(d.form_url)}" target="_blank" rel="noopener">web form</a>` : esc(d.form_url))].filter(Boolean).join(" - ");
       return `<div class="card" id="dealer_${esc(d.id)}">
-        <div class="toolbar"><strong>${esc(d.name)}</strong><span class="tag">${esc(d.status)}</span><span class="muted">${esc(d.city)}</span><span class="spacer"></span>
+        <div class="toolbar"><strong>${esc(d.name)}</strong><span class="tag">${esc(d.status)}</span>${waiting_tag(d.id)}<span class="muted">${esc(d.city)}</span><span class="spacer"></span>
           <a class="btn" href="/visit/${encodeURIComponent(d.id)}">Visit mode</a><a class="btn" href="/brief/${encodeURIComponent(d.id)}">Printable brief</a>
           <button data-edit="dealers:${esc(d.id)}">Edit</button><button class="danger" data-delete="dealers:${esc(d.id)}">Delete</button></div>
         <div>Prefers ${esc(d.contact_method || "?")}${contact ? " - " + contact : ""}</div>
@@ -177,6 +195,7 @@ const views = {
 
   actions() {
     return `<h1>Next actions</h1>${actions_table(state.actions)}
+    ${waiting_html()}
     <h2>Tasks</h2><div class="toolbar"><span class="spacer"></span><button class="primary" data-add="tasks">Add task</button></div>
     ${table_html(["Task", "Dealer", "Due", "Round", "Status", ""], state.tasks.map((k) => [k.title, dealer_name(k.dealer_id), k.due, k.round, raw(`<span class="tag ${k.status === "done" ? "good" : ""}">${esc(k.status)}</span>`), raw(row_buttons("tasks", k.id))]))}`;
   },
