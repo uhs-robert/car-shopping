@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import http.client
 import json
@@ -255,6 +256,14 @@ class SocketTests(ApiTestCase):
             response, body = self.call("GET", "/api/tasks")
         self.assertEqual(response.status, 500)
         self.assertIn("disk gone", body["errors"][0])
+
+    def test_an_os_error_answer_gives_the_reason_without_the_path(self):
+        failure = PermissionError(errno.EACCES, "Permission denied", str(self.ws.path / "pictures.csv"))
+        with unittest.mock.patch.object(Workspace, "read_table", side_effect=failure):
+            for path in ("/api/tasks", "/pictures/p1"):
+                response, body = self.call("GET", path)
+                self.assertEqual(response.status, 500, path)
+                self.assertEqual(body["errors"], ["server error: Permission denied"], path)
 
     def test_rebinding_host_and_cross_site_write_get_403_over_the_socket(self):
         httpd = server.make_server(self.ws, port=0)

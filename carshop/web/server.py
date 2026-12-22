@@ -336,7 +336,9 @@ def dispatch(
         return _error(404, f"not found: {exc.args[0] if exc.args else ''}")
     except (OSError, ValueError) as exc:
         # An unexpected failure becomes a JSON error instead of a dropped connection.
-        return _error(500, f"server error: {exc}")
+        # An OSError's full text names the file by its path, so only its reason is sent.
+        reason = getattr(exc, "strerror", None) or exc
+        return _error(500, f"server error: {reason}")
 
 
 def make_handler(ws: Workspace):
