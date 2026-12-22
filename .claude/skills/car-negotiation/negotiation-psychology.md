@@ -39,7 +39,7 @@ Evidence: moderate for keeping rival prices out of sight and for asking everyone
 
 ## When a dealer asks to see the quote
 
-The request can be honest (a manager wants proof) or a way to avoid giving a number. The steps in the skill suit both, since each one asks for the dealer's own total before it gives anything more. A total marked "subject to seeing the competing quote" takes away the honest objection: they risk nothing by naming it. The mark can only come off once they have seen the quote, so the dealer the buyer chooses sees a copy before signing and then sends the total again without the mark, before the visit. Make that promise only if the buyer will keep it.
+The request can be honest (a manager wants proof) or a way to avoid giving a number. The steps in the skill suit both, since each one asks for the dealer's own total before it gives anything more. A total marked "subject to seeing the competing quote" takes away the honest objection: they risk nothing by naming it. It also promises that the dealer the buyer chooses will see a copy before the buyer signs, so ask for it only if the buyer will keep that promise. The desk is the default place because the chosen dealer is usually the lowest, and the copy shows them by how much. Shown after the push, it can no longer weaken it. Shown by email beforehand, it can, and that is the price of not making a long trip for a total the dealer might take back.
 
 For a dealer that refuses to give any total, a copy comes last because it shows exactly how little they have to beat. Even a small beat is still worth having, since it becomes the new number for everyone else, and that is why it is traded for a written promise and not given away.
 
