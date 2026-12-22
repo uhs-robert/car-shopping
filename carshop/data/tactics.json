@@ -197,13 +197,13 @@
     },
     {
       "name": "\"Show me the quote\"",
-      "what_they_do": "They want to see the other quote, or its VIN, before they give a price, or they point to a price-match policy. Go in order: the numbers only, then a total marked 'subject to seeing the competing quote'. Only two dealers ever see a blacked-out copy: the one you choose, if its total carries that mark, and one that still refuses to give any total, a few days before final bids and for two written promises. Giving only the numbers worked in one purchase. The rest is new and has been tried on only a few dealers.",
+      "what_they_do": "They want to see the other quote, or its VIN, before they give a price, or they point to a price-match policy. Go in order: the numbers only, then a total marked 'subject to seeing the competing quote'. Only two dealers ever see a blacked-out copy: the one you choose, if its total carries that mark, and one that still refuses to give any total, a few days before final bids and for two written promises. Show the chosen dealer the copy at the desk, after your one push and just before you sign. Email it before the visit only for a long trip, or if they won't confirm the visit without it: they then know where they stand before you push. Giving only the numbers worked in one purchase. The rest is new and has been tried on only a few dealers.",
       "replies": [
         "Email, first, the numbers only: I never say which dealer a quote came from. It's a written, itemized out-the-door price on a [vehicle], [with / without] financing through the dealer, and the total is [best written number]. What total can you put in writing for one of yours?",
         "Phone, first, the numbers only: I never say which dealer a quote came from. The total is [best written number] on a [vehicle], [with / without] financing through the dealer. Can you email me yours?",
         "Email, second, or \"My manager has to see it\", if they have given no total: Please send your itemized total marked 'subject to seeing the competing quote'. Then you aren't held to it if the quote doesn't check out. If yours is the total I choose, I'll show you a copy with the dealer's name covered before I sign.",
         "Phone, second, or \"My manager has to see it\", if they have given no total: Just mark your total 'subject to seeing the competing quote' and email it. If yours is the total I choose, I'll show you a copy with the dealer's name covered before I sign.",
-        "Email, to the dealer you chose, with the copy, if its total is marked: Here's the copy I promised. Please send me your total again without that note, and then we can set a time for me to come in.",
+        "Email, with the copy, to the dealer you chose, only if you show it before the visit: Here's the copy I promised. Please send me your total again without that note, and then we can set a time for me to come in.",
         "Email or phone, last, only if they still refuse to give any total: I can send one copy with everything that identifies the dealer or the car blacked out. First, please confirm by email that you'll send your itemized total for one VIN the same day, and by how much it will beat that quote.",
         "Email or phone, they already gave a total without that mark, even if a manager asks: I have your total, so you don't need the other quote. If you can go lower, please email me the new one.",
         "Email or phone, the dealer with the lowest price, also for \"We'll beat any price\": I'm not going to get into other quotes or where anyone stands. Right now I only need you to confirm yours.",
@@ -573,7 +573,27 @@
       "they": "Show me the other quote.",
       "say": "You don't need it to give me your best total.",
       "also": "I never say which dealer a quote came from.",
-      "why": "Their total is already in writing without conditions, so they don't need a copy. If it was marked 'subject to seeing the competing quote', settle that before the visit.",
+      "why": "For a total with no conditions: they don't need a copy. If theirs is marked 'subject to seeing the competing quote', use the next answer.",
+      "tactics": [
+        "\"Show me the quote\""
+      ],
+      "first": false
+    },
+    {
+      "they": "Our total depends on seeing that quote.",
+      "say": "Here it is, with the dealer's name covered.",
+      "also": "Does your total stand? Then I'm ready to sign.",
+      "why": "Only for a total marked that way. Push once first, then show the copy just before you sign. If they ask sooner, say you'll show it before you sign.",
+      "tactics": [
+        "\"Show me the quote\""
+      ],
+      "first": false
+    },
+    {
+      "they": "That quote doesn't count.",
+      "say": "If your total stands, I'll sign. If not, I'll leave.",
+      "also": "I'm not going to argue about it. Does your total stand?",
+      "why": "They may take back a marked total, and you may go. Don't bargain over the other quote.",
       "tactics": [
         "\"Show me the quote\""
       ],
