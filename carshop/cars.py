@@ -34,18 +34,49 @@ def with_cars(ws: Workspace, state: dict) -> dict:
         if offer["car_id"]:
             offers.setdefault(offer["car_id"], []).append(offer)
     today = date.fromisoformat(state["today"])
-    pictured = (schema.car_id(r["vin"]) for r in ws.read_table("pictures"))
-    vins = dict.fromkeys([*offers, *saved_rows, *car_facts, *filter(None, pictured)])
+    car_pictures: dict[str, list[dict]] = {}
+    model_pictures: dict[str, list[dict]] = {}
+    for row in ws.read_table("pictures"):
+        vin = schema.car_id(row["vin"])
+        target = car_pictures.setdefault(vin, []) if vin else model_pictures.setdefault(row["vehicle_id"], [])
+        target.append(row)
+    vins = dict.fromkeys([*offers, *saved_rows, *car_facts, *car_pictures])
     all_cars = [
-        _car(vin, saved_rows.get(vin), offers.get(vin, []), car_facts.get(vin, {}), model_facts, today)
+        {
+            **_car(vin, saved_rows.get(vin), offers.get(vin, []), car_facts.get(vin, {}), model_facts, today),
+            "pictures": _pictures(car_pictures.get(vin, []), schema.CAR_PICTURE_VIEWS),
+        }
         for vin in vins
     ]
     return {
         **state,
         "spec_list": list(schema.SPECS.values()),
         "cars": sorted(all_cars, key=lambda c: _price_order(state, c)),
-        "models": [_model(v["id"], state, all_cars, model_facts.get(v["id"], {})) for v in state["vehicles"]],
+        "models": [
+            {
+                **_model(v["id"], state, all_cars, model_facts.get(v["id"], {})),
+                "pictures": _pictures(model_pictures.get(v["id"], []), schema.MODEL_PICTURE_VIEWS),
+            }
+            for v in state["vehicles"]
+        ],
     }
+
+
+def _pictures(rows: list[dict], views: tuple[str, ...]) -> list[dict]:
+    """In the order of `views`, then as saved. A row edited by hand into another view is left out,
+    so a maker's photo is never drawn as the actual car."""
+    return [
+        {
+            "id": row["id"],
+            "view": view,
+            "source_url": row["source_url"] if schema.is_web_url(row["source_url"]) else "",
+            "credit": row["credit"],
+            "saved_on": row["saved_on"],
+        }
+        for view in views
+        for row in rows
+        if row["view"] == view
+    ]
 
 
 def _newest_first(offers: list[dict]) -> list[dict]:

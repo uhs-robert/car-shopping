@@ -31,6 +31,22 @@
 .fact_note { font-size: .82rem; color: var(--warn); overflow-wrap: anywhere; }
 .plain li, .name, .col { overflow-wrap: anywhere; }
 .card h2:first-child { margin-top: 0; }
+/* A 3:2 box whatever the picture's shape, so nothing moves when it loads and nothing is cropped. */
+.photo img, .thumb img, .cmp th.col img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; background: #eef1f5; border-radius: 6px; }
+.gallery { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); margin-bottom: .8rem; }
+.gallery.lead { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.gallery.pair { grid-template-columns: repeat(2, minmax(0, 360px)); }
+.gallery.rest { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; }
+.photo { margin: 0; min-width: 0; }
+.photo figcaption { font-size: .8rem; color: var(--muted); margin-top: .15rem; overflow-wrap: anywhere; }
+.no_photo { display: flex; align-items: center; justify-content: center; text-align: center; aspect-ratio: 3 / 2; max-width: 360px;
+  border: 2px dashed var(--line); border-radius: 6px; color: var(--muted); background: #fff; font-weight: 400; }
+/* A picture that failed keeps the whole box it had. */
+.photo .no_photo { max-width: none; }
+.thumb a { text-decoration: none; }
+.thumb img, .thumb .no_photo { width: 96px; }
+.thumb .no_photo { font-size: .75rem; }
+.cmp th.col img, .cmp th.col .no_photo { width: 100%; max-width: 240px; margin-bottom: .3rem; }
 .group_card > summary { font-weight: 700; font-size: 1.05rem; cursor: pointer; min-height: 36px; }
 .spec_table td:first-child { color: var(--muted); width: 36%; }
 .spec_table tr:last-child td { border-bottom: 0; }
@@ -51,6 +67,20 @@ main.with_tray { padding-bottom: 7rem; }
 .cmp tr.differs td:not(:first-child):not(.no_value) { background: #fff8e6; }
 .cmp tr.differs td:first-child { box-shadow: inset 4px 0 0 #d99a1c; color: var(--ink); font-weight: 600; }
 .cmp_hint { display: none; }
+/* The car table's columns only fit a wide window, so it turns into cards well before the other
+   "stack" tables, held to the width they have at the phone breakpoint. */
+@media (max-width: 1099px) {
+  .car_table { max-width: 616px; background: none; }
+  .car_table thead { display: none; }
+  .car_table, .car_table tbody, .car_table tr, .car_table td { display: block; }
+  .car_table tr { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin-bottom: .6rem; padding: .4rem .6rem; position: relative; }
+  .car_table td { border: 0; padding: .15rem 0; }
+  .car_table td[data-label] { display: flex; justify-content: space-between; gap: 1rem; text-align: right; clear: both; }
+  .car_table td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left; flex: none; }
+  .car_table td.pick { position: absolute; top: .2rem; right: .3rem; width: auto; }
+  .car_table td.name { padding-right: 6rem; min-height: 76px; }
+  .car_table td.thumb { float: left; margin: .2rem .6rem .3rem 0; }
+}
 @media (max-width: 640px) {
   .topbar nav { flex-wrap: nowrap; overflow-x: auto; }
   .topbar { flex-wrap: nowrap; }
@@ -68,8 +98,8 @@ main.with_tray { padding-bottom: 7rem; }
   .stack td { border: 0; padding: .15rem 0; }
   .stack td[data-label] { display: flex; justify-content: space-between; gap: 1rem; text-align: right; }
   .stack td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left; flex: none; }
-  .stack td.pick { position: absolute; top: .2rem; right: .3rem; width: auto; }
-  .stack td.name { padding-right: 6rem; }
+  .gallery.lead, .gallery.pair, .gallery.rest { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .gallery.lead > :first-child { grid-column: 1 / -1; }
   .star, .fix button { min-height: 44px; min-width: 44px; }
   .cmp { min-width: 0; }
   .cmp.many { min-width: 560px; }

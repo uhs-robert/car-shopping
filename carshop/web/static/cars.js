@@ -19,6 +19,12 @@ const ALWAYS_COMPARED = "zero_to_sixty";
 // Picks are tokens, "car-<VIN>" or "model-<encoded vehicle id>", so a comparison's address holds them.
 const picked = new Set();
 const open_folds = new Set(Object.keys(SPEC_GROUPS).map(group_fold));
+// Maker's-photo folds already opened by default once, so closing one sticks.
+const opened_by_default = new Set();
+const PICTURE_KINDS = { listing: "Listing photo", exterior: "Maker's photo", interior: "Maker's photo" };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// Listing photos past these go in an even grid below, or the wide first column would repeat on every row.
+const LEAD_PICTURES = 3;
 let car_filter = "all";
 let show_same = false;
 
@@ -77,13 +83,73 @@ function star(car) {
 const pick_box = (token, label) => `<input type="checkbox" data-pick="${esc(token)}" aria-label="Compare ${esc(label)}" ${picked.has(token) ? "checked" : ""}>`;
 const fold = (key, title, body, cls = "", summary_cls = "muted") => `<details class="${cls}" data-fold="${esc(key)}" ${open_folds.has(key) ? "open" : ""}><summary class="${summary_cls}">${esc(title)}</summary>${body}</details>`;
 
+/* ---------- pictures ---------- */
+
+const picture_src = (picture) => `/pictures/${encodeURIComponent(picture.id)}`;
+const car_alt = (car) => `${car_name(car)}, ${vin_tail(car.id)}`;
+const listing_alt = (car, index) => `Listing photo ${index + 1} of ${car.pictures.length}: ${car_alt(car)}`;
+const maker_alt = (model_id, picture) => `Maker's ${picture.view} photo of the ${vehicle_label(model_id)}`;
+const no_photo = (text = "No photo") => `<div class="no_photo">${esc(text)}</div>`;
+// The width and height reserve the box before the file arrives; the stylesheet holds other shapes to it.
+const picture_img = (picture, alt, { lazy = true, failed = "No photo" } = {}) =>
+  `<img src="${picture_src(picture)}" alt="${esc(alt)}" width="960" height="640" ${lazy ? 'loading="lazy" ' : ""}data-failed="${esc(failed)}">`;
+
+function short_date(iso) {
+  const found = /^\d{4}-(\d\d)-(\d\d)$/.exec(iso);
+  return found && MONTHS[found[1] - 1] ? `${MONTHS[found[1] - 1]} ${Number(found[2])}` : "";
+}
+
+function figure(picture, alt, lazy = true) {
+  const text = [PICTURE_KINDS[picture.view], picture.credit].filter(Boolean).join(", ");
+  const source = picture.source_url ? `<a href="${esc(picture.source_url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${esc(text)}</a>` : esc(text);
+  const saved = short_date(picture.saved_on);
+  return `<figure class="photo"><a href="${picture_src(picture)}">${picture_img(picture, alt, { lazy, failed: "Photo could not be loaded" })}</a><figcaption>${source}${saved ? `, saved ${saved}` : ""}</figcaption></figure>`;
+}
+
+const gallery = (cls, figures) => `<div class="gallery ${cls}">${figures.join("")}</div>`;
+
+function car_photos(car) {
+  if (!car.pictures.length) return `<section class="photos"><div class="card">${no_photo("No photo of this car yet")}<p class="small muted">Ask Claude to add one from the dealer's listing.</p></div></section>`;
+  const figures = car.pictures.map((picture, i) => figure(picture, listing_alt(car, i), i >= LEAD_PICTURES));
+  const rest = figures.slice(LEAD_PICTURES);
+  return `<section class="photos">${gallery("lead", figures.slice(0, LEAD_PICTURES))}${rest.length ? gallery("rest", rest) : ""}</section>`;
+}
+
+const model_figures = (model) => model.pictures.map((picture) => figure(picture, maker_alt(model.id, picture)));
+
+// Kept apart from the car's own photos, and open from the start only when it has none.
+function maker_fold(car, model) {
+  if (!model?.pictures.length) return "";
+  const key = `maker:${car.id}`;
+  if (!car.pictures.length && !opened_by_default.has(key)) {
+    opened_by_default.add(key);
+    open_folds.add(key);
+  }
+  return fold(key, `Maker's photos of the ${vehicle_label(model.id)}`,
+    `<p class="small muted">The model, not this car. Color and options may differ.</p>${gallery("", model_figures(model))}`, "card group_card", "");
+}
+
+function list_thumb(car) {
+  const [first] = car.pictures;
+  return `<a href="${car_href(car.id)}"${first ? "" : ` aria-label="${esc(`No photo: ${car_alt(car)}`)}"`}>${first ? picture_img(first, listing_alt(car, 0)) : no_photo()}</a>`;
+}
+
+// A model column shows the maker's exterior photo and says so, since the car columns carry no label.
+function compare_photo(s) {
+  if (s.is_car) return s.pictures.length ? picture_img(s.pictures[0], listing_alt(s, 0), { lazy: false }) : no_photo();
+  const picture = s.pictures.find((p) => p.view === "exterior");
+  if (!picture) return no_photo();
+  return `${picture_img(picture, maker_alt(s.id, picture), { lazy: false })}<div class="small muted">${esc([PICTURE_KINDS[picture.view], picture.credit].filter(Boolean).join(", "))}</div>`;
+}
+
 /* ---------- list ---------- */
 
 function car_table(cars) {
-  return `<table class="car_table stack"><colgroup><col style="width:92px"><col><col style="width:16%"><col style="width:15%"><col style="width:10%"><col style="width:10%"><col style="width:24%"></colgroup><thead><tr><th></th><th>Car</th><th>Dealer</th><th>Out the door</th><th>Advertised</th><th>MSRP</th><th>Availability</th></tr></thead><tbody>${cars.map((car) => {
+  return `<table class="car_table stack"><colgroup><col style="width:92px"><col style="width:112px"><col style="width:22%"><col style="width:14%"><col style="width:15%"><col style="width:10%"><col style="width:10%"><col></colgroup><thead><tr><th></th><th>Photo</th><th>Car</th><th>Dealer</th><th>Out the door</th><th>Advertised</th><th>MSRP</th><th>Availability</th></tr></thead><tbody>${cars.map((car) => {
     const offer = headline(car);
     const packages = car.specs.packages?.value;
     return `<tr><td class="pick"><label title="Compare">${pick_box(car_token(car.id), car_name(car))}</label>${star(car)}</td>
+      <td class="thumb">${list_thumb(car)}</td>
       <td class="name"><a class="car_name" href="${car_href(car.id)}">${esc(car_name(car))}</a>${packages ? `<div class="small">${esc(packages)}</div>` : ""}<div class="small muted">${esc(vin_tail(car.id))}${incomplete_tag(car)}</div></td>
       <td data-label="Dealer"><span>${dealer_html(car)}</span></td>
       <td data-label="Out the door"><span>${offer ? otd_price(offer) : muted("No quote yet")}</span></td>
@@ -209,6 +275,7 @@ function car_view(car) {
       <button data-rule_out="${esc(car.id)}">${car.interest === "ruled_out" ? "Bring back" : "Rule out"}</button></div>
     <p class="muted car_sub">${esc(model ? vehicle_label(model.id) : "Model not recorded")}. VIN ${esc(car.id)}${incomplete_tag(car)}${car.interest === "ruled_out" ? ' <span class="tag">ruled out</span>' : ""}</p>
     ${car.availability === "sold" && offer?.citable !== "none" && car.best_offer ? '<div class="notice bad">This car is sold, but its written price still counts in your offer ranking. There may be no car to buy at it.</div>' : ""}
+    ${car_photos(car)}
     <div class="facts">
       ${price_card("Out the door", offer ? money(offer.otd_number) : "No quote yet", offer ? kind_tag(offer) + (offer.car_sold ? ' <span class="tag bad">car sold</span>' : "") : "")}
       ${price_card("Advertised", car.advertised === null ? unknown() : money(car.advertised), "Before tax and fees")}
@@ -217,6 +284,7 @@ function car_view(car) {
     </div>
     <div class="two_col"><div>
       ${spec_table(car, true)}
+      ${maker_fold(car, model)}
       <div class="card"><h2>Offers on this car</h2>${dealers.size > 1 ? `<p class="small muted">${dealers.size} dealers have quoted this same car.</p>` : ""}${offers_on(car.offer_ids)}</div>
     </div><div>
       <div class="card"><h2>Notes</h2>${free_text_html(car.notes)}<button data-car_notes="${esc(car.id)}">Edit notes</button></div>
@@ -240,6 +308,7 @@ function model_view(model) {
   return `<div class="crumbs"><a href="#/cars">Cars</a></div>
     <div class="toolbar"><h1>${esc(vehicle_label(model.id))}</h1>${vehicle.rank ? `<span class="tag">Your rank ${esc(vehicle.rank)}</span>` : ""}<span class="spacer"></span>
       <button data-toggle="${esc(token)}">${picked.has(token) ? "Remove from compare" : "Add to compare"}</button></div>
+    ${model.pictures.length ? gallery("pair", model_figures(model)) : ""}
     <div class="facts">
       ${price_card("Lowest written price", best ? money(best.otd_number) : "None yet", best ? esc(dealer_name(best.dealer_id)) + (best.car_sold ? ' <span class="tag bad">car sold</span>' : "") : "")}
       ${price_card("Target", price(vehicle.target_otd), vehicle.walk_away_otd ? `Walk away above ${money(vehicle.walk_away_otd)}` : "No walk-away set")}
@@ -338,7 +407,7 @@ function compare_view(subjects) {
   const head = (s) => {
     const name = s.is_car ? car_name(s) : vehicle_label(s.id);
     const sub = s.is_car ? `${model_of(s.vehicle_id) ? vehicle_label(s.vehicle_id) + ", " : ""}${vin_tail(s.id)}` : "The model, not one car";
-    return `<th class="col"><a href="${s.is_car ? car_href(s.id) : model_href(s.id)}">${esc(name)}</a><div class="small muted">${esc(sub)}</div>${s.is_car && s.interest === "favorite" ? '<div class="small">&#9733; Favorite</div>' : ""}<button class="small" data-drop="${esc(s.token)}">Remove</button></th>`;
+    return `<th class="col">${compare_photo(s)}<a href="${s.is_car ? car_href(s.id) : model_href(s.id)}">${esc(name)}</a><div class="small muted">${esc(sub)}</div>${s.is_car && s.interest === "favorite" ? '<div class="small">&#9733; Favorite</div>' : ""}<button class="small" data-drop="${esc(s.token)}">Remove</button></th>`;
   };
   return `<div class="crumbs"><a href="#/cars">Cars</a></div><h1>Compare ${subjects.length}</h1>
     <div class="toolbar"><span class="small muted">Shaded rows differ. Unknown means nobody has checked yet, not "no".</span><span class="spacer"></span>
@@ -445,7 +514,12 @@ document.addEventListener("change", (event) => {
   toggle_pick(token);
   render();
 });
-// "toggle" does not bubble, so it is caught on the way down.
+// Neither "error" nor "toggle" bubbles, so both are caught on the way down.
+document.addEventListener("error", (event) => {
+  const failed = event.target.dataset?.failed;
+  // A gallery's link goes to the failed file itself, so it is replaced along with the picture.
+  if (failed) (event.target.closest(".photo > a") || event.target).outerHTML = no_photo(failed);
+}, true);
 document.addEventListener("toggle", (event) => {
   const key = event.target.dataset?.fold;
   if (key) event.target.open ? open_folds.add(key) : open_folds.delete(key);
