@@ -905,8 +905,7 @@ def offer_board(
     shown = [
         o
         for o in analyzed
-        if o["otd_number"] is not None
-        and (not o["superseded"] or o["outdated_by"] or o["id"] in outdating)
+        if o["otd_number"] is not None and (not o["superseded"] or o["outdated_by"] or o["id"] in outdating)
     ]
 
     def vehicle_order(vehicle_id: str) -> tuple:
