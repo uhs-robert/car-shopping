@@ -135,6 +135,35 @@ class SpecTests(CarTestCase):
         specs = car_of(self.ws, VIN)["specs"]
         self.assertEqual((specs["drivetrain"]["value"], specs["odometer"]["value"]), ("AWD", "1840"))
 
+    def test_a_makers_figure_never_replaces_a_magazine_test(self):
+        self.ws.set_specs({"zero_to_sixty": "8.5"}, "brochure", vehicle_id="suv")
+        self.ws.set_specs({"zero_to_sixty": "9.1"}, "magazine", vehicle_id="suv", note="Tested:\n AWD")
+        _, skipped = self.ws.set_specs({"zero_to_sixty": "8.5"}, "brochure", vehicle_id="suv")
+        self.assertEqual(len(skipped), 1)
+        self.offer()
+        fact = car_of(self.ws, VIN)["specs"]["zero_to_sixty"]
+        self.assertEqual((fact["value"], fact["source"], fact["note"]), ("9.1", "magazine", "Tested: AWD"))
+
+    def test_a_note_never_outlives_its_value(self):
+        written, _ = self.ws.set_specs({"mpg": "25"}, "magazine", vin=VIN, note="Tested on AWD")
+        self.ws.update_row("specs", written[0]["id"], {"checked_on": "2026-12-01"})
+        self.assertEqual(self.ws.read_table("specs")[0]["note"], "Tested on AWD")
+        self.ws.update_row("specs", written[0]["id"], {"value": "26"})
+        self.assertEqual(self.ws.read_table("specs")[0]["note"], "")
+        self.ws.set_specs({"mpg": "25"}, "sticker", vin=VIN, note="City")
+        self.ws.set_specs({"mpg": "27"}, "owner", vin=VIN)
+        self.assertEqual(self.ws.read_table("specs")[0]["note"], "")
+
+    def test_a_specs_file_from_before_notes_loads_and_saves(self):
+        self.ws.table_path("specs").write_text(
+            "id,vehicle_id,vin,name,value,source,source_url,checked_on\n"
+            f"s1,,{VIN},mpg,25,sticker,,2026-12-01\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(car_of(self.ws, VIN)["specs"]["mpg"]["note"], "")
+        self.ws.set_specs({"cargo": "39"}, "listing", vin=VIN)
+        self.assertEqual([(r["value"], r["note"]) for r in self.ws.read_table("specs")], [("25", ""), ("39", "")])
+
     def test_bad_values_change_nothing(self):
         for values, subject in (
             ({"mpg": "25", "drivetrain": "both"}, {"vin": VIN}),
@@ -191,13 +220,13 @@ class RenameAndDeleteTests(CarTestCase):
     def test_rename_moves_notes_specs_and_offers(self):
         self.offer(vin="5xyexample000000l")
         self.ws.save_car("5XYEXAMPLE000000L", {"pros": "Quiet; Roomy"})
-        self.ws.set_specs({"mpg": "25"}, "sticker", vin="5XYEXAMPLE000000L")
+        self.ws.set_specs({"mpg": "25"}, "sticker", vin="5XYEXAMPLE000000L", note="Combined")
         self.ws.rename_car("5xyexample000000l", VIN)
         state = state_of(self.ws)
         self.assertEqual([c["id"] for c in state["cars"]], [VIN])
         car = state["cars"][0]
         self.assertEqual((car["pros"], car["specs"]["mpg"]["value"]), (["Quiet", "Roomy"], "25"))
-        self.assertEqual(len(car["offer_ids"]), 1)
+        self.assertEqual((car["specs"]["mpg"]["note"], len(car["offer_ids"])), ("Combined", 1))
 
     def test_rename_refuses_to_merge_two_sets_of_notes(self):
         self.ws.save_car(VIN, {"pros": "a"})
@@ -368,9 +397,9 @@ class ApiAndCliTests(CarTestCase):
                 self.assertEqual(cli.main(["--workspace", path, *argv]), 0)
             return out.getvalue()
 
-        run("specs", "set", "--vin", VIN.lower(), "--source", "sticker", "drivetrain=awd", "mpg=25")
+        run("specs", "set", "--vin", VIN.lower(), "--source", "sticker", "--note", "AWD test", "drivetrain=awd", "mpg=25")
         self.assertIn("Skipped mpg", run("specs", "set", "--vin", VIN, "--source", "listing", "mpg=30"))
-        self.assertIn("AWD  [sticker]", run("cars", "show", VIN))
+        self.assertIn("AWD  [sticker]  (AWD test)", run("cars", "show", VIN))
         run("set", "cars", VIN, "availability=for_sale")
         self.assertIn("for_sale", run("cars", "list"))
         self.assertIn("drivetrain", run("specs", "names"))
@@ -379,7 +408,7 @@ class ApiAndCliTests(CarTestCase):
         with zipfile.ZipFile(self.ws.path / "out.zip") as archive:
             self.assertIn("5XYEXAMPLE0000007", archive.read("cars.csv").decode())
             self.assertIn("drive_notes", archive.read("vehicles.csv").decode())
-            self.assertIn("drivetrain", archive.read("specs.csv").decode())
+            self.assertIn("AWD test", archive.read("specs.csv").decode())
 
 
 class SampleTests(unittest.TestCase):

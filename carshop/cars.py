@@ -85,6 +85,7 @@ def _fact(row: dict, from_model: bool = False) -> dict:
         "source": row["source"],
         "source_url": url,
         "checked_on": row["checked_on"],
+        "note": row["note"],
         "from_model": from_model,
     }
 
@@ -96,6 +97,7 @@ def _no_fact(varies: bool = False) -> dict:
         "source": "",
         "source_url": "",
         "checked_on": "",
+        "note": "",
         "from_model": False,
     }
 
@@ -220,5 +222,7 @@ def render_car_text(state: dict, car: dict) -> str:
             value = "unknown (varies between cars)" if fact["varies"] else "unknown"
         else:
             value = fact["value"] + f"  [{fact['source']}{', model' if fact['from_model'] else ''}]"
+        if fact["note"]:
+            value += f"  ({fact['note']})"
         lines.append(f"  {key:<18}{value}")
     return "\n".join(lines)

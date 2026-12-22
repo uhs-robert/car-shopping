@@ -5,7 +5,7 @@ Standard library only, Python 3.12+. The CLI (`carshop/cli.py`) and the HTTP ser
 ## Modules
 
 - `schema.py`: `TABLES` (dealers, offers, trade_offers, messages, tasks, vehicles, cars, specs; each with `columns`, field kinds and choices), `SPECS` (read from `data/specs.json`), `car_id(vin)` (the one way a VIN field is matched), `CONFIG_FIELDS`, `validate_row(table, row, dealer_ids=None, vehicle_ids=None)` returns a normalized row or raises `ValidationError` (`.errors` is a list of strings), `validate_config_value(section, key, raw)`.
-- `workspace.py`: `Workspace(path)` with `read_config()`, `write_config(cfg)`, `get_setting("a.b")`, `set_setting("a.b", raw)`, `read_table(t)`, `write_table(t, rows)`, `add_row(t, fields)` (assigns an id when absent), `update_row(t, id, changes)`, `delete_row(t, id)`, `save_car(vin, changes)` (adds the row on the first save), `set_specs(values, source, vin=, vehicle_id=)`, `rename_car(old, new)`, `read_template(n)`, `init(sample=False)`. `resolve_workspace_path(flag)` picks the folder: flag, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo. `vehicles` is a table stored in `config.toml` as `[[vehicles]]`; the row functions treat it like the CSV tables. Errors: `ValidationError` for bad input, `WorkspaceError` for a missing workspace.
+- `workspace.py`: `Workspace(path)` with `read_config()`, `write_config(cfg)`, `get_setting("a.b")`, `set_setting("a.b", raw)`, `read_table(t)`, `write_table(t, rows)`, `add_row(t, fields)` (assigns an id when absent), `update_row(t, id, changes)`, `delete_row(t, id)`, `save_car(vin, changes)` (adds the row on the first save), `set_specs(values, source, vin=, vehicle_id=, note=)`, `rename_car(old, new)`, `read_template(n)`, `init(sample=False)`. `resolve_workspace_path(flag)` picks the folder: flag, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo. `vehicles` is a table stored in `config.toml` as `[[vehicles]]`; the row functions treat it like the CSV tables. Errors: `ValidationError` for bad input, `WorkspaceError` for a missing workspace.
 - `analysis.py`: `build_state(ws, today=None)`, `check_line_items_for_offer(ws, offer_id, paperwork)`, `visit_decision(ws, dealer_id, request, words)`, plus the pure helpers `citable_level`, `analyze_offer`, `pick_best`, `best_trade`, `net_cost`, `derive_actions`, `check_line_items`, `visit_verdict`, `default_quote` and `offer_fields`.
 - `cars.py`: `with_cars(ws, state)` adds `spec_list`, `cars` and `models` to the state. The car list is built on every read and nothing is written, which is what lets an older workspace load unchanged.
 - `draft.py`: `draft_context(ws, dealer_id, round=None, today=None)`; fills `{{placeholder}}` templates (`first_name`, `contact_name`, `dealer_name`, `vehicle`, `best_otd`, `deadline`, `from_email`).
@@ -54,7 +54,7 @@ cars [{id, vin_complete, vehicle_id, dealer_id, quoted_by, listing_url, availabi
        interest, pros [str], cons [str], drive_notes, saved (the stored row), days_on_lot, msrp, msrp_source, msrp_disagrees,
        offer_ids, best_offer, other_offer, advertised, specs {key: fact}}]
 models [{id, car_ids, loose_offer_ids, offer_ids, best_offer, other_offer, advertised, specs {key: fact}}]
-fact {value|null, varies, source, source_url, checked_on, from_model}
+fact {value|null, varies, source, source_url, checked_on, note, from_model}
 ```
 
 `best_offer` is the lowest citable offer and `other_offer` the lowest one nobody can cite. A null `value` is unknown and is never compared.

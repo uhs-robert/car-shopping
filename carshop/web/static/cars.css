@@ -28,6 +28,7 @@
 .sold_notice { font-size: .9rem; margin: .4rem 0 0; }
 .spec_table { overflow-wrap: anywhere; }
 .spec_table .fix { white-space: nowrap; }
+.fact_note { font-size: .82rem; color: var(--warn); overflow-wrap: anywhere; }
 .plain li, .name, .col { overflow-wrap: anywhere; }
 .card h2:first-child { margin-top: 0; }
 .group_card > summary { font-weight: 700; font-size: 1.05rem; cursor: pointer; min-height: 36px; }
