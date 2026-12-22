@@ -472,27 +472,32 @@ def beat_limit(analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle
 
 
 def _totals_to_itemize(quotes: list[dict], totals: list[dict]) -> list[dict]:
-    """The lowest total on each financing condition, unless an itemized quote is as low there."""
+    """The lowest total on each financing condition, lowest first, unless an itemized quote is as low
+    there once its unwanted add-ons are off."""
     lowest = []
     for financing in ("without", "with", ""):
         candidates = [
             t for t in totals if (_may_share_condition(t, financing) if financing else not t["financing"])
         ]
         total = pick_best(candidates)
-        quote = pick_best([q for q in quotes if not q["financing"] or _may_share_condition(q, financing)])
-        if total and total not in lowest and not (quote and quote["otd_number"] <= total["otd_number"]):
+        quoted = [
+            comparable_total(q) for q in quotes if not q["financing"] or _may_share_condition(q, financing)
+        ]
+        if total and total not in lowest and total["otd_number"] < min(quoted, default=math.inf):
             lowest.append(total)
-    return lowest
+    return sorted(lowest, key=lambda t: t["otd_number"])
 
 
 def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
-    """What a dealer's price on one car calls for: {kind, vehicle_id, cite, own, unconfirmed, itemize}.
+    """What a dealer's price on one car calls for: {kind, vehicle_id, cite, own, unconfirmed, itemize,
+    hold}.
 
     kind is `counter` (cite the offers in `cite`), `confirm_financing`, `confirm_quote` (nobody is
     lower on the same terms, so no price is cited) or `ask_itemized`. `own` is the dealer's quote to
     confirm or their written total to itemize, and `unconfirmed` their quote that does not say whether
     it depends on financing. `itemize` is their totals with no better itemized price, one per financing
-    condition, `own` first when that is what the step asks for.
+    condition, `own` first when that is what the step asks for. `hold` is the lowest written price to
+    hold them to after a visit when there is none to cite.
     """
     quotes = _own_itemized(analyzed, dealer_id, vehicle_id)
     totals = own_totals(analyzed, dealer_id, vehicle_id)
@@ -502,16 +507,16 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
         # Asking about the higher price would offer to pay it.
         unconfirmed = None
     itemize = _totals_to_itemize(quotes, totals)
-    total_first = [total, *(t for t in itemize if t is not total)] if total else []
     step = {
         "vehicle_id": vehicle_id,
         "cite": [],
         "own": None,
         "unconfirmed": unconfirmed,
         "itemize": itemize,
+        "hold": None,
     }
     if not quotes:
-        return {**step, "kind": "ask_itemized", "own": total, "itemize": total_first}
+        return {**step, "kind": "ask_itemized", "own": total, "hold": total}
 
     own_without, own_with = _lowest_by_condition(quotes + totals)
     rival = competing_prices(analyzed, dealer_id, vehicle_id)
@@ -530,8 +535,13 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
     if unconfirmed:
         return {**step, "kind": "confirm_financing", "own": unconfirmed}
     quote = pick_best(quotes, citable_only=True)
-    if total and total["otd_number"] < (quote or pick_best(quotes))["otd_number"]:
-        return {**step, "kind": "ask_itemized", "own": total, "itemize": total_first}
+    if quote and any(
+        t["otd_number"] < quote["otd_number"] and _may_share_condition(t, quote["financing"]) for t in totals
+    ):
+        quote = None
+    step["hold"] = pick_best([o for o in (*itemize, quote) if o])
+    if itemize:
+        return {**step, "kind": "ask_itemized", "own": itemize[0]}
     return {**step, "kind": "confirm_quote" if quote else "ask_itemized", "own": quote}
 
 
