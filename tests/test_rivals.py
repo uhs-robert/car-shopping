@@ -257,6 +257,26 @@ class SupersededTests(RivalTestCase):
         self.assertEqual(self.cited(BETA), [(29000.0, "without")])
 
 
+class VisitQuoteTests(RivalTestCase):
+    def assert_visit_uses(self, quote):
+        self.assertEqual(export.visit_brief(self.ws, ALPHA, TODAY)["quote_id"], quote["id"])
+        replaced = {o["id"] for o in self.state()["offers"] if o["superseded"]}
+        self.assertNotIn(quote["id"], replaced)
+
+    def test_the_later_round_wins_on_one_day_whatever_the_row_order(self):
+        current = self.offer(ALPHA, 30500, date="2027-03-05", round="2")
+        self.offer(ALPHA, 29000, date="2027-03-05", round="1")
+        self.assert_visit_uses(current)
+
+    def test_a_later_row_without_a_date_is_the_current_quote(self):
+        self.offer(ALPHA, 29000, date="2027-03-05", round="2")
+        self.assert_visit_uses(self.offer(ALPHA, 30500, round="2"))
+
+    def test_without_an_itemized_quote_nothing_said_out_loud_stands_in(self):
+        self.offer(ALPHA, 29000, otd_kind="estimate")
+        self.assertEqual(export.visit_brief(self.ws, ALPHA, TODAY)["quote_id"], "")
+
+
 class LowestDealerTests(RivalTestCase):
     def setUp(self):
         super().setUp()
