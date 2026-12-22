@@ -266,8 +266,9 @@ class LowerTotalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Workspace(Path(tmp) / "ws")
             ws.init(sample=True)
+            ws.update_row("offers", "o9", {"expiry": "2026-01-31"})
             sheet = [{"category": "price", "label": "Sale price", "amount": 31990, "extra": True}]
-            for offer_id, new_total in (("o6", None), ("o8", None), ("o9", 31990), ("o6", 31701)):
+            for offer_id, new_total in (("o8", None), ("o9", 31990), ("o8", 31701)):
                 with self.subTest(offer_id=offer_id, new_total=new_total):
                     sheet[0]["amount"] = new_total or 31990
                     request = {"offer_id": offer_id, "paperwork": sheet, "every_line": True}
@@ -276,6 +277,11 @@ class LowerTotalTests(unittest.TestCase):
                     self.assertIn(result["code"], ("over_total", "over_own_total"))
                     self.assertNotIn("new_offer", result)
                     self.assertEqual(result["limits"]["own_total"], 31700)
+                    self.assertEqual(result["limits"]["own_total_expired"], "2026-01-31")
+            request = {"offer_id": "o6", "paperwork": sheet, "every_line": True, "new_total": 31701}
+            self.assertIsNone(
+                analysis.visit_decision(ws, "fairview-hyundai", request, WORDS)["limits"]["own_total"]
+            )
 
 
 class NewSheetTests(unittest.TestCase):

@@ -95,7 +95,7 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
     vehicle = analysis.visit_vehicle(state, dealer, quote)
     vehicle_id = (vehicle or {}).get("id", "")
     rival = analysis.competing_prices(state["offers"], dealer_id, vehicle_id)["without"]
-    limit = analysis.beat_limit(state["offers"], dealer_id, vehicle_id)
+    limit = analysis.beat_limit(state["offers"], quote, dealer_id, vehicle_id)
     on_screen = bool(rival) and all(
         analysis.can_show_beat(rival["otd_number"], own) for own in (analysis.comparable_total(quote), limit)
     )

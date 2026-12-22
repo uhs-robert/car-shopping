@@ -89,11 +89,8 @@ def draft_context(
     if not focus and current == 4:
         focus = (analysis.default_quote(offers) or {}).get("vehicle_id", "")
     if not focus and current == 2:
-        # With no itemized quote standing, the message is about the total they did write.
-        totals = [
-            o for o in offers if o["vehicle_id"] and not o["superseded"] and analysis.is_written_total(o)
-        ]
-        focus = (analysis.pick_best(totals) or {}).get("vehicle_id", "")
+        # With no itemized quote standing, the message is about the lowest total they did write.
+        focus = next(iter(analysis.cars_with_totals(state["offers"], dealer_id)), "")
     focus = focus or next((o["vehicle_id"] for o in offers if o["vehicle_id"]), "")
     step = analysis.price_step(state["offers"], dealer_id, focus)
     cite = step["cite"]
@@ -123,6 +120,12 @@ def draft_context(
             warnings.append(f"{written} expired {own_total['expiry']}. It still counts; tell the owner.")
         if not own_total["financing"]:
             warnings.append(f"{written} does not say whether it depends on financing through them; ask.")
+        warnings += [
+            f"They also wrote a total of ${t['otd_number']:,.2f} {analysis.FINANCING_PHRASES[t['financing']]}; "
+            "ask for that one itemized too."
+            for t in step["itemize"][1:]
+            if itemizing and t["financing"]
+        ]
     warnings += [
         f"${o['otd_number']:,.2f}: this price expired {o['expiry']}. It is still cited; tell the owner."
         for o in cite
