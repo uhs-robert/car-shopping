@@ -387,16 +387,53 @@ def own_totals(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> list[di
     return [o for o in current_offers(mine) if is_written_total(o) and _may_be_on(o, vehicle_id, mine)]
 
 
-def own_total_for(analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle_id: str) -> dict | None:
-    """The lowest of `own_totals` on the financing condition of `quote`, the most a visit may accept.
-    When either side leaves its condition out, the two may be the same. A quote that names no vehicle
-    may be for any car, so then every total of the dealer counts."""
-    condition = quote["financing"] if quote else ""
+def cars_with_totals(analyzed: list[dict], dealer_id: str) -> list[str]:
+    """The vehicles a dealer's standing written totals may be about, the lowest total first. [""] when
+    they have named no vehicle in any offer."""
+    named = dict.fromkeys(
+        o["vehicle_id"] for o in analyzed if o["dealer_id"] == dealer_id and o["vehicle_id"]
+    )
+    lowest = {v: pick_best(own_totals(analyzed, dealer_id, v)) for v in named or [""]}
+    return sorted((v for v in lowest if lowest[v]), key=lambda v: lowest[v]["otd_number"])
+
+
+def _totals_for_quote(
+    analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle_id: str
+) -> list[dict]:
+    """The dealer's standing written totals that may be about the car of `quote`. A quote that names no
+    vehicle may be for any of theirs."""
     if quote and quote["vehicle_id"]:
         totals = own_totals(analyzed, dealer_id, vehicle_id)
     else:
         totals = [o for o in current_offers(analyzed) if o["dealer_id"] == dealer_id and is_written_total(o)]
-    return pick_best([o for o in totals if not condition or o["financing"] in ("", condition)])
+    return [o for o in totals if not quote or _same_car(o, quote)]
+
+
+def _is_for_another_apr(total: dict, quote: dict, totals: list[dict]) -> bool:
+    """Whether a total is the other half of an APR choice: sent together with the quote, or with a
+    total at the quote's own rate."""
+    rate = to_number(quote["apr"])
+    return _offered_together(total, quote) or any(
+        rate is not None and to_number(t["apr"]) == rate and _offered_together(total, t) for t in totals
+    )
+
+
+def own_total_for(analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle_id: str) -> dict | None:
+    """The dealer's lowest standing written total for the car, financing condition and APR of `quote`:
+    the most a visit may accept. A detail that either side leaves out may be the same. Counters go by
+    the lowest total on any VIN instead, but a buyer signs for one car."""
+    totals = _totals_for_quote(analyzed, quote, dealer_id, vehicle_id)
+    if quote:
+        totals = [
+            o
+            for o in totals
+            if _may_share_condition(o, quote["financing"]) and not _is_for_another_apr(o, quote, totals)
+        ]
+    return pick_best(totals)
+
+
+def _may_share_condition(offer: dict, financing: str) -> bool:
+    return not financing or offer["financing"] in ("", financing)
 
 
 def _own_itemized(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> list[dict]:
@@ -418,24 +455,44 @@ def _lowest_by_condition(own: list[dict]) -> tuple[float | None, float | None]:
     return without, financed
 
 
-def beat_limit(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> float | None:
+def beat_limit(analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle_id: str) -> float | None:
     """The dealer's own written total that a rival's price without financing must not be above to be
     shown to them, or None. A total that needs their financing counts only when no price of theirs
-    does without it, the rule `price_step` cites by."""
-    without, financed = _lowest_by_condition(own_totals(analyzed, dealer_id, vehicle_id))
+    does without it, the rule `price_step` cites by. When `quote` names no vehicle, the totals that
+    limit it count beside those on `vehicle_id`, which is then only a guess."""
+    totals = own_totals(analyzed, dealer_id, vehicle_id)
+    itemized = _own_itemized(analyzed, dealer_id, vehicle_id)
+    if not (quote and quote["vehicle_id"]):
+        totals += _totals_for_quote(analyzed, quote, dealer_id, vehicle_id)
+        itemized += [quote] if quote and _is_itemized_total(quote) else []
+    without, financed = _lowest_by_condition(totals)
     if without is not None:
         return without
-    itemized, _ = _lowest_by_condition(_own_itemized(analyzed, dealer_id, vehicle_id))
-    return financed if itemized is None else None
+    return financed if _lowest_by_condition(itemized)[0] is None else None
+
+
+def _totals_to_itemize(quotes: list[dict], totals: list[dict]) -> list[dict]:
+    """The lowest total on each financing condition, unless an itemized quote is as low there."""
+    lowest = []
+    for financing in ("without", "with", ""):
+        candidates = [
+            t for t in totals if (_may_share_condition(t, financing) if financing else not t["financing"])
+        ]
+        total = pick_best(candidates)
+        quote = pick_best([q for q in quotes if not q["financing"] or _may_share_condition(q, financing)])
+        if total and total not in lowest and not (quote and quote["otd_number"] <= total["otd_number"]):
+            lowest.append(total)
+    return lowest
 
 
 def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
-    """What a dealer's price on one car calls for: {kind, vehicle_id, cite, own, unconfirmed}.
+    """What a dealer's price on one car calls for: {kind, vehicle_id, cite, own, unconfirmed, itemize}.
 
     kind is `counter` (cite the offers in `cite`), `confirm_financing`, `confirm_quote` (nobody is
     lower on the same terms, so no price is cited) or `ask_itemized`. `own` is the dealer's quote to
     confirm or their written total to itemize, and `unconfirmed` their quote that does not say whether
-    it depends on financing.
+    it depends on financing. `itemize` is their totals with no better itemized price, one per financing
+    condition, `own` first when that is what the step asks for.
     """
     quotes = _own_itemized(analyzed, dealer_id, vehicle_id)
     totals = own_totals(analyzed, dealer_id, vehicle_id)
@@ -444,9 +501,17 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
     if unconfirmed and total and total["otd_number"] < unconfirmed["otd_number"]:
         # Asking about the higher price would offer to pay it.
         unconfirmed = None
-    step = {"vehicle_id": vehicle_id, "cite": [], "own": None, "unconfirmed": unconfirmed}
+    itemize = _totals_to_itemize(quotes, totals)
+    total_first = [total, *(t for t in itemize if t is not total)] if total else []
+    step = {
+        "vehicle_id": vehicle_id,
+        "cite": [],
+        "own": None,
+        "unconfirmed": unconfirmed,
+        "itemize": itemize,
+    }
     if not quotes:
-        return {**step, "kind": "ask_itemized", "own": total}
+        return {**step, "kind": "ask_itemized", "own": total, "itemize": total_first}
 
     own_without, own_with = _lowest_by_condition(quotes + totals)
     rival = competing_prices(analyzed, dealer_id, vehicle_id)
@@ -466,7 +531,7 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
         return {**step, "kind": "confirm_financing", "own": unconfirmed}
     quote = pick_best(quotes, citable_only=True)
     if total and total["otd_number"] < (quote or pick_best(quotes))["otd_number"]:
-        return {**step, "kind": "ask_itemized", "own": total}
+        return {**step, "kind": "ask_itemized", "own": total, "itemize": total_first}
     return {**step, "kind": "confirm_quote" if quote else "ask_itemized", "own": quote}
 
 
@@ -666,9 +731,14 @@ def _expired_suffix(offer: dict) -> str:
     return f" (expired {offer['expiry']})" if offer["expired"] else ""
 
 
+def _total_details(total: dict) -> str:
+    condition = {"with": " with their financing", "without": " without their financing"}
+    return condition.get(total["financing"], "") + _expired_suffix(total)
+
+
 def _itemize_text(total: dict) -> str:
     """What to ask about a dealer's written total."""
-    text = f"Ask for their written total of ${total['otd_number']:,.2f}{_expired_suffix(total)} itemized"
+    text = f"Ask for their written total of ${total['otd_number']:,.2f}{_total_details(total)} itemized"
     text += ", with the VIN" if total["financing"] else ", with the VIN and whether it depends on financing"
     text += ". Cite no other price."
     if not total["vehicle_id"]:
@@ -717,21 +787,25 @@ def derive_actions(
         may_write = not dealer_owes or opens_round_two or reminder_due
         listed_before = len(actions)
         held = on_hold(dealer, today)
-        # Cars whose raised price has a written total standing but no itemized quote on the same terms.
+        # (car, financing condition) whose raised price has a written total standing but no itemized quote.
         # A raise that a later itemized quote replaced leaves no total to ask about.
-        unquoted = {
-            o["vehicle_id"]: pick_best([t for t in offers if is_written_total(t) and _same_car(t, o)])
+        raised = dict.fromkeys(
+            (o["vehicle_id"], o["financing"])
             for o in analyzed
             if o["dealer_id"] == did
             and o["outdated_by"]
-            and any(is_written_total(t) and _same_car(t, o) for t in offers)
+            and any(
+                is_written_total(t) and _same_car(t, o) and _may_share_condition(t, o["financing"])
+                for t in offers
+            )
             and not any(
                 _is_itemized_total(s)
                 and (s["vehicle_id"], s["financing"]) == (o["vehicle_id"], o["financing"])
                 and _same_car(s, o)
                 for s in offers
             )
-        }
+        )
+        asked: set[str] = set()
 
         def add(kind: str, text: str, round_number: int = current, did=did, held=held) -> None:
             # Naming the vehicle of an offer is bookkeeping, so it is not held back.
@@ -746,13 +820,39 @@ def derive_actions(
                 f"Set it with `carshop set offers {offer['id']} vehicle_id=...`.",
             )
         if may_write:
-            for vehicle_id, total in unquoted.items():
+            for vehicle_id, financing in raised:
                 car = vehicle_name(vehicles.get(vehicle_id, {"id": vehicle_id})) or "car"
+                step = price_step(analyzed, did, vehicle_id)
+                total = pick_best(
+                    [o for o in own_totals(analyzed, did, vehicle_id) if _may_share_condition(o, financing)]
+                )
+                # None when the VIN on the total is known as another model, which asks for it itself.
+                if not total or total["id"] in asked:
+                    continue
+                asked.add(total["id"])
+                # Beside a counter, or an itemized price as low, the amount would undo a better one.
+                named = step["kind"] != "counter" and total in step["itemize"]
                 add(
                     "ask_itemized",
                     f"A newer, higher total on the {car} means their itemized price is no longer cited. "
-                    + _itemize_text(total),
+                    + (
+                        _itemize_text(total)
+                        if named
+                        else f"Ask for their latest total{_total_details(total)} itemized."
+                    ),
                 )
+
+        def ask_for_totals(vehicle_id: str, totals: list[dict], did=did, asked=asked, add=add) -> None:
+            car = vehicle_name(vehicles.get(vehicle_id))
+            for total in totals:
+                if total["id"] not in asked:
+                    asked.add(total["id"])
+                    on_car = f" on the {car}" if car else ""
+                    add(
+                        "ask_itemized",
+                        f"They wrote a total{on_car} with no breakdown. {_itemize_text(total)}",
+                    )
+
         for step in steps:
             car = vehicle_name(vehicles.get(step["vehicle_id"], {"id": step["vehicle_id"]}))
             unconfirmed = step["unconfirmed"]
@@ -784,19 +884,10 @@ def derive_actions(
                     f"Confirm their quote on the {car}: the VIN, the full total, no add-ons and any financing "
                     "condition. Say when you will write again, and cite no other price. " + LOG_AS_CONFIRM,
                 )
-            elif (
-                step["kind"] == "ask_itemized"
-                and current == 2
-                and may_write
-                and step["vehicle_id"] not in unquoted
-            ):
+            elif step["kind"] == "ask_itemized" and current == 2 and may_write:
                 if step["own"]:
-                    add(
-                        "ask_itemized",
-                        f"They wrote a total on the {car} below their itemized price. "
-                        + _itemize_text(step["own"]),
-                    )
-                else:
+                    ask_for_totals(step["vehicle_id"], step["itemize"])
+                elif step["vehicle_id"] not in {vehicle_id for vehicle_id, _ in raised}:
                     add("ask_itemized", f"Ask for the itemized total on the {car} again, without add-ons.")
 
         if current == 1:
@@ -804,15 +895,17 @@ def derive_actions(
             has_quote = has_quote or any(step["unconfirmed"] for step in steps)
             if not mine and not offers:
                 add("first_contact", f"Send the round 1 request via {dealer['contact_method'] or 'email'}.")
-            elif (in_now or offers) and not has_quote and may_write and not unquoted:
+            elif (in_now or offers) and not has_quote and may_write and not raised:
                 add("ask_itemized", "Ask for a written itemized OTD or buyer's order and every incentive.")
-        elif current == 2 and not steps and not unplaced and may_write and not unquoted:
-            total = pick_best([o for o in offers if is_written_total(o)])
-            add(
-                "ask_itemized",
-                "No itemized price from them yet, so there is nothing to counter. "
-                + (_itemize_text(total) if total else "Ask for a written itemized OTD or buyer's order."),
-            )
+        elif current == 2 and not steps and not unplaced and may_write:
+            for vehicle_id in cars_with_totals(analyzed, did):
+                ask_for_totals(vehicle_id, price_step(analyzed, did, vehicle_id)["itemize"])
+            if not any(is_written_total(o) for o in offers):
+                add(
+                    "ask_itemized",
+                    "No itemized price from them yet, so there is nothing to counter. "
+                    "Ask for a written itemized OTD or buyer's order.",
+                )
         elif current == 3 and not out_now:
             add(
                 "final_bid",
@@ -1696,8 +1789,9 @@ def visit_decision(ws: Workspace, dealer_id: str, request: dict, words: dict[str
         new_total=price("new_total"),
         beat_sold=bool(rival and rival["car_sold"]),
         own_total=own_total["otd_number"] if own_total else None,
-        beat_limit=beat_limit(state["offers"], dealer_id, vehicle.get("id", "")),
+        beat_limit=beat_limit(state["offers"], offer, dealer_id, vehicle.get("id", "")),
     )
+    result["limits"]["own_total_expired"] = own_total["expiry"] if own_total and own_total["expired"] else ""
     if price("new_total") is not None and result["adopted"]:
         result["new_offer"] = offer_fields(result["adopted"])
     return result

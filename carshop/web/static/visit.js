@@ -246,7 +246,15 @@ const written_date = (iso) => (iso ? new Date(`${iso}T12:00`).toLocaleDateString
 /* The quote's lines still find added fees, but the total they wrote later is the most to sign. */
 function lower_total_card() {
   const lower = offer()?.lower_total;
-  return lower ? tiles(card(`They wrote a lower total: ${money(lower.otd)}`, `${written_date(lower.date)}. Don't sign above it.`), "one") : "";
+  if (!lower) return "";
+  const expired = lower.expired ? `, expired ${written_date(lower.expiry)}` : "";
+  return tiles(card(`They wrote a lower total: ${money(lower.otd)}`, `${written_date(lower.date)}${expired}. Don't sign above it.`), "one");
+}
+/* This screen has no way to accept such a price on purpose, so it says where that is done. */
+function not_saved_card() {
+  if (verdict.code !== "over_own_total" || quote().spoken !== null) return "";
+  const expired = verdict.limits.own_total_expired;
+  return tiles(card("Not saved as their new quote", `${expired ? `Their written total expired ${written_date(expired)}. ` : ""}To accept ${money(quote().new_total || verdict.total)}, add it as a new offer in the dashboard.`), "one");
 }
 const refuse_tile = () => tile("refuse", "They won't fix it", "Time to leave");
 
@@ -259,7 +267,7 @@ function step_view() {
   const unsettled = is_unsettled() ? `${v.why} Not settled yet.` : "";
   if (saved.step === 0) {
     const o = offer();
-    const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}`;
+    const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}${o.expired ? `, expired ${written_date(o.expiry)}` : ""}`;
     return [
       signal("ASK FOR THE PAPERWORK", "Don't talk price until you have it.", words().arrive),
       tiles(vin_card() + card("Their quote", `${o ? `${money(o.quote_total)}. ` : ""}${about}`)) + lower_total_card(),
@@ -269,11 +277,11 @@ function step_view() {
   if (saved.step === 1) {
     if (copying_lines()) {
       // Copying the lines of a price that is too high settles nothing, so only another price does.
-      if (q.new_total && v.code === "over_own_total") return [v, tiles(refuse_tile(), "one") + lower_total_card(), main_btn("sheet", "They gave a new price", "price")];
+      if (q.new_total && v.code === "over_own_total") return [v, not_saved_card() + tiles(refuse_tile(), "one") + lower_total_card(), main_btn("sheet", "They gave a new price", "price")];
       if (!is_unsettled()) return [v, lower_total_card() + copied_html(), main_btn("sheet", "Add a line", "line")];
       return [v, tiles(refuse_tile() + tile("sheet", "Add a line", "One more from their sheet", "line")) + copied_html(), main_btn("fixed", "They fixed it")];
     }
-    if (is_unsettled()) return [v, tiles(refuse_tile() + tile("sheet", "Something else extra", "Add another charge", "extra")) + lower_total_card() + rows_html(), main_btn("fixed", "They fixed it")];
+    if (is_unsettled()) return [v, not_saved_card() + tiles(refuse_tile() + tile("sheet", "Something else extra", "Add another charge", "extra")) + lower_total_card() + rows_html(), main_btn("fixed", "They fixed it")];
     const left = lines_left();
     const cards = lower_total_card() + rows_html() + tiles(tile("sheet", "Something extra on it?", "Fees or add-ons that aren't in the quote", "extra"), "one");
     const settled = !left && !v.stale && !v.unchecked && !["every_line", "too_high", "spoken", "spoken_no_beat", "over_own_total"].includes(v.code);
@@ -308,7 +316,7 @@ function step_view() {
   if (v.cls === "call") return [v, tiles(tile("finish", "I signed", "Save it to notes", "Signed") + leave), main_btn("limits", "Show my limits")];
   if (q.spoken !== null) return [v, tiles(extras + leave), main_btn("sheet", "It's on paper now", "price")];
   const push = v.code === "push";
-  return [v, tiles(leave, "one"), main_btn("go", push ? "Go to the push" : "Back to the paperwork", push ? 3 : 1)];
+  return [v, not_saved_card() + tiles(leave, "one"), main_btn("go", push ? "Go to the push" : "Back to the paperwork", push ? 3 : 1)];
 }
 
 function leave_by() {
@@ -566,9 +574,11 @@ function start_new_paper(price) {
   const q = quote();
   const against_quote = !copying_lines();
   const objected_to = (r) => r.category === "add_on" || (against_quote && (r.extra || (r.category === "incentive" ? r.amount < r.quoted : r.amount > r.quoted)));
+  // After an earlier new price, lines wait with no amount until they are ticked again.
+  const on_sheet = (r) => r.amount ?? (q.new_total ? r.quoted : null);
   const carried = q.rows
-    .filter((r) => r.amount && r.category !== "price" && r.category !== "tax" && !objected_to(r))
-    .map(({ category, label, amount }) => ({ category, label, amount: null, quoted: amount, extra: false }));
+    .filter((r) => on_sheet(r) && r.category !== "price" && r.category !== "tax" && !objected_to(r))
+    .map((r) => ({ category: r.category, label: r.label, amount: null, quoted: on_sheet(r), extra: false }));
   Object.assign(q, { new_total: price, rows: carried, own_quote: null, every_line: false, spoken: null, pushed: true, refused: false });
   forget_verdict();
   go(1);
