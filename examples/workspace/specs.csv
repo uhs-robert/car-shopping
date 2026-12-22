@@ -1,0 +1,33 @@
+id,vehicle_id,vin,name,value,source,source_url,checked_on
+s1,sportage,,drivetrain,varies,brochure,,2026-12-14
+s2,sportage,,powertrain,Gas,brochure,,2026-12-14
+s3,sportage,,mpg,varies,brochure,,2026-12-14
+s4,sportage,,interior,varies,brochure,,2026-12-14
+s5,sportage,,packages,varies,brochure,,2026-12-14
+s6,sportage,,blind_spot,yes,brochure,,2026-12-14
+s7,sportage,,adaptive_cruise,yes,brochure,,2026-12-14
+s8,sportage,,surround_camera,varies,brochure,,2026-12-14
+s9,sportage,,heated_seats,yes,brochure,,2026-12-14
+s10,sportage,,sunroof,varies,brochure,,2026-12-14
+s11,sportage,,wireless_phone,yes,brochure,,2026-12-14
+s12,sportage,,cargo,39.6,brochure,,2026-12-14
+s13,tucson,,drivetrain,varies,brochure,,2026-12-14
+s14,tucson,,powertrain,Gas,brochure,,2026-12-14
+s15,tucson,,mpg,varies,brochure,,2026-12-14
+s16,tucson,,blind_spot,yes,brochure,,2026-12-14
+s17,tucson,,adaptive_cruise,yes,brochure,,2026-12-14
+s18,tucson,,surround_camera,no,brochure,,2026-12-14
+s19,tucson,,heated_seats,yes,brochure,,2026-12-14
+s20,tucson,,sunroof,varies,brochure,,2026-12-14
+s21,tucson,,cargo,38.8,brochure,,2026-12-14
+s22,,5XYEXAMPLE0000001,drivetrain,AWD,sticker,,2026-12-18
+s23,,5XYEXAMPLE0000001,mpg,25,sticker,,2026-12-18
+s24,,5XYEXAMPLE0000001,exterior_color,Dark green,sticker,,2026-12-18
+s25,,5XYEXAMPLE0000001,interior,Black synthetic leather,sticker,,2026-12-18
+s26,,5XYEXAMPLE0000001,packages,Premium package,sticker,,2026-12-18
+s27,,5XYEXAMPLE0000001,surround_camera,yes,sticker,,2026-12-18
+s28,,5XYEXAMPLE0000001,sunroof,yes,sticker,,2026-12-18
+s29,,5XYEXAMPLE0000001,odometer,12,listing,,2026-12-18
+s30,,5NMEXAMPLE0000002,drivetrain,FWD,listing,,2026-12-18
+s31,,5NMEXAMPLE0000002,exterior_color,Blue,listing,,2026-12-18
+s32,,5NMEXAMPLE0000002,odometer,8,listing,,2026-12-18

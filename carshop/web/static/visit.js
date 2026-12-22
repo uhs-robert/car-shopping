@@ -322,7 +322,7 @@ function render() {
     <div class="nums">
       <div><small>${price_label}</small><b>${price === null ? "None yet" : esc(money(price))}</b></div>
       <div><small>Price to beat</small><b>${beat === null ? "None yet" : esc(money(beat))}</b></div>
-      ${btn("limits", "<small>My limits</small><b>Show</b>")}
+      ${btn("limits", `<small>${known?.sold_note ? "My limits &bull; note" : "My limits"}</small><b>Show</b>`)}
     </div>
     <main>
       <section class="signal"><div class="verdict ${s.cls}" role="status"><b>${esc(s.word)}</b><span>${esc(s.why)}</span></div>${say(s.line, "huge")}</section>
@@ -410,7 +410,7 @@ const close_sheet = () => show_sheet(null);
 
 /* While the server has not answered, the latest price on hand may be the one before. */
 function render_limits() {
-  const { latest_kind, quote: written, target, beat, walk_away } = verdict.limits;
+  const { latest_kind, quote: written, target, beat, walk_away, sold_note } = verdict.limits;
   const latest = verdict.stale ? null : verdict.limits.latest;
   const unknown = verdict.code === "error" ? "not checked" : "checking";
   const gap = (limit, under, over) => (latest === null || limit === null ? "" : latest <= limit ? `${money(limit - latest)} ${under}` : `${money(latest - limit)} ${over}`);
@@ -418,6 +418,7 @@ function render_limits() {
   const change = latest === null || written === null ? "" : latest === written ? "in writing" : latest < written ? `${money(written - latest)} lower now` : `${money(latest - written)} higher now`;
   const row = (label, sub, value, cls = "", missing = "None") => `<div class="limit ${cls}"><div><b>${label}</b><span>${esc(sub)}</span></div><strong>${esc(value === null ? missing : money(value))}</strong></div>`;
   limits_box.innerHTML = `<div class="limits_body"><h2>My limits</h2>
+    ${sold_note ? `<p class="sold_note">${esc(sold_note)}</p>` : ""}
     ${row("Their latest price", verdict.stale ? unknown : latest === null ? "nothing yet" : how, latest, "latest", verdict.stale ? "..." : "None")}
     ${row("My target", target === null ? "not set" : gap(target, "under it", "over it"), target)}
     ${row("Price to beat", beat === null ? "no other written price" : gap(beat, "under it", "over it"), beat)}

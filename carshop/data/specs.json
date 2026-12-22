@@ -1,0 +1,16 @@
+[
+  {"key": "drivetrain", "label": "Drivetrain", "kind": "choice", "choices": ["AWD", "FWD", "RWD", "4WD"], "level": "deciding"},
+  {"key": "powertrain", "label": "Engine type", "kind": "choice", "choices": ["Gas", "Hybrid", "Plug-in hybrid", "Electric"], "level": "deciding"},
+  {"key": "mpg", "label": "Combined mpg", "kind": "number", "unit": "mpg", "level": "deciding"},
+  {"key": "exterior_color", "label": "Exterior color", "kind": "text", "level": "deciding", "car_only": true},
+  {"key": "interior", "label": "Interior color and material", "kind": "text", "level": "deciding"},
+  {"key": "packages", "label": "Factory packages", "kind": "text", "level": "deciding"},
+  {"key": "odometer", "label": "Miles on it", "kind": "number", "unit": "miles", "level": "deciding", "car_only": true},
+  {"key": "blind_spot", "label": "Blind-spot monitor", "kind": "yesno", "level": "deciding"},
+  {"key": "adaptive_cruise", "label": "Adaptive cruise", "kind": "yesno", "level": "deciding"},
+  {"key": "surround_camera", "label": "360-degree camera", "kind": "yesno", "level": "deciding"},
+  {"key": "heated_seats", "label": "Heated front seats", "kind": "yesno", "level": "deciding"},
+  {"key": "sunroof", "label": "Panoramic roof", "kind": "yesno", "level": "deciding"},
+  {"key": "wireless_phone", "label": "Wireless CarPlay / Android Auto", "kind": "yesno", "level": "deciding"},
+  {"key": "cargo", "label": "Cargo behind rear seat", "kind": "number", "unit": "cu ft", "level": "deciding"}
+]

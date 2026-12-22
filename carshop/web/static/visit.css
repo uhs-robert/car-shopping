@@ -94,6 +94,7 @@ details p { margin: .2rem 0 .8rem; }
 #limits::backdrop { background: rgba(10, 16, 24, .6); }
 .limits_body { padding: 1rem; }
 #limits h2 { margin: 0 0 .3rem; font-size: 1.15rem; }
+.sold_note { margin: 0 0 .5rem; padding: .5rem .7rem; border-radius: 10px; background: #f9dcd8; color: var(--bad); font-weight: 600; }
 .limit { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--line); }
 .limit b { display: block; line-height: 1.2; }
 .limit span { color: var(--soft); font-size: .95rem; }

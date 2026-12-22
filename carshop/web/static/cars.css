@@ -1,0 +1,78 @@
+/* The Cars section. On a phone, "stack" tables show each row as a card. */
+.unknown { color: var(--muted); font-style: italic; }
+.unknown::before { content: "? "; font-style: normal; }
+.small { font-size: .82rem; }
+.chips { display: flex; gap: .3rem; flex-wrap: wrap; }
+.chips button { border-radius: 999px; }
+.chips button.on { background: #e6effb; border-color: var(--accent); color: var(--accent); }
+.model_head { display: flex; gap: .3rem .9rem; align-items: baseline; flex-wrap: wrap; margin: 1.4rem 0 .5rem; }
+.model_head h2 { margin: 0; }
+.star { border: 0; background: none; font-size: 1.25rem; line-height: 1; padding: .2rem .4rem; color: #98a2b3; min-height: 36px; }
+.star.on { color: #b7791f; }
+.car_table { table-layout: fixed; }
+.car_table td { vertical-align: middle; }
+.car_table .pick { width: 1%; white-space: nowrap; }
+.pick input { width: 20px; height: 20px; vertical-align: middle; }
+.pick label { display: inline-block; padding: .5rem .3rem; margin: 0; }
+.car_name { font-weight: 600; }
+.price { font-weight: 700; font-variant-numeric: tabular-nums; }
+.crumbs { font-size: .9rem; margin-bottom: .3rem; }
+.two_col { margin-top: .8rem; display: grid; gap: .8rem; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
+.facts { display: grid; gap: .8rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.facts .card { margin: 0; }
+.availability { margin: .35rem 0; }
+.toolbar h1 { margin: 0; }
+.car_sub { margin-top: 0; }
+.check input { width: 18px; height: 18px; vertical-align: middle; }
+.drive_notes { margin-top: .2rem; white-space: pre-line; }
+.sold_notice { font-size: .9rem; margin: .4rem 0 0; }
+.spec_table { overflow-wrap: anywhere; }
+.spec_table .fix { white-space: nowrap; }
+.plain li, .name, .col { overflow-wrap: anywhere; }
+.card h2:first-child { margin-top: 0; }
+.spec_table td:first-child { color: var(--muted); width: 36%; }
+.spec_table tr:last-child td { border-bottom: 0; }
+.spec_table .source { color: var(--muted); font-size: .82rem; }
+.spec_table .fix { width: 1%; padding: .2rem; }
+.fix button { border: 0; background: none; color: var(--accent); padding: .2rem .4rem; }
+.plain { margin: .2rem 0 .6rem; padding-left: 1.1rem; }
+#tray .bar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -2px 8px rgba(15,23,42,.08); }
+#tray .inner { max-width: 1280px; margin: 0 auto; padding: .6rem .75rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+main.with_tray { padding-bottom: 7rem; }
+/* comparison */
+.cmp { table-layout: fixed; min-width: 640px; border-collapse: separate; border-spacing: 0; }
+.cmp col.label { width: 210px; }
+.cmp th.col { text-transform: none; letter-spacing: 0; font-size: .95rem; color: var(--ink); white-space: normal; vertical-align: top; }
+.cmp td:first-child, .cmp th:first-child { position: sticky; left: 0; background: #fff; z-index: 1; color: var(--muted); }
+.cmp tr.group td { background: #eef1f5; font-weight: 700; color: var(--ink); }
+.cmp .source { color: var(--muted); font-size: .8rem; }
+.cmp tr.differs td:not(:first-child):not(.no_value) { background: #fff8e6; }
+.cmp tr.differs td:first-child { box-shadow: inset 4px 0 0 #d99a1c; color: var(--ink); font-weight: 600; }
+.cmp_hint { display: none; }
+@media (max-width: 640px) {
+  .topbar nav { flex-wrap: nowrap; overflow-x: auto; }
+  .topbar { flex-wrap: nowrap; }
+  .topbar nav a { white-space: nowrap; }
+  .two_col { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: 1fr 1fr; }
+  .toolbar > .chips { flex: 1 1 100%; }
+  .toolbar > .spacer { display: none; }
+  .toolbar > .star { flex: none; }
+  .stack thead { display: none; }
+  .stack { background: none; }
+  .stack tr { background: var(--card); }
+  .stack, .stack tbody, .stack tr, .stack td { display: block; }
+  .stack tr { border: 1px solid var(--line); border-radius: 8px; margin-bottom: .6rem; padding: .4rem .6rem; position: relative; }
+  .stack td { border: 0; padding: .15rem 0; }
+  .stack td[data-label] { display: flex; justify-content: space-between; gap: 1rem; text-align: right; }
+  .stack td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left; flex: none; }
+  .stack td.pick { position: absolute; top: .2rem; right: .3rem; width: auto; }
+  .stack td.name { padding-right: 6rem; }
+  .star, .fix button { min-height: 44px; min-width: 44px; }
+  .cmp { min-width: 0; }
+  .cmp.many { min-width: 560px; }
+  .cmp col.label { width: 104px; }
+  .cmp td, .cmp th { padding: .45rem .4rem; font-size: .88rem; overflow-wrap: anywhere; }
+  .cmp th.col { font-size: .88rem; }
+  .cmp_hint.many { display: block; }
+}

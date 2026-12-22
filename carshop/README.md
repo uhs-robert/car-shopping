@@ -4,9 +4,10 @@ Standard library only, Python 3.12+. The CLI (`carshop/cli.py`) and the HTTP ser
 
 ## Modules
 
-- `schema.py`: `TABLES` (dealers, offers, trade_offers, messages, tasks, vehicles; each with `columns`, field kinds and choices), `CONFIG_FIELDS`, `validate_row(table, row, dealer_ids=None, vehicle_ids=None)` returns a normalized row or raises `ValidationError` (`.errors` is a list of strings), `validate_config_value(section, key, raw)`.
-- `workspace.py`: `Workspace(path)` with `read_config()`, `write_config(cfg)`, `get_setting("a.b")`, `set_setting("a.b", raw)`, `read_table(t)`, `write_table(t, rows)`, `add_row(t, fields)` (assigns an id when absent), `update_row(t, id, changes)`, `delete_row(t, id)`, `read_template(n)`, `init(sample=False)`. `resolve_workspace_path(flag)` picks the folder: flag, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo. `vehicles` is a table stored in `config.toml` as `[[vehicles]]`; the row functions treat it like the CSV tables. Errors: `ValidationError` for bad input, `WorkspaceError` for a missing workspace.
+- `schema.py`: `TABLES` (dealers, offers, trade_offers, messages, tasks, vehicles, cars, specs; each with `columns`, field kinds and choices), `SPECS` (read from `data/specs.json`), `car_id(vin)` (the one way a VIN field is matched), `CONFIG_FIELDS`, `validate_row(table, row, dealer_ids=None, vehicle_ids=None)` returns a normalized row or raises `ValidationError` (`.errors` is a list of strings), `validate_config_value(section, key, raw)`.
+- `workspace.py`: `Workspace(path)` with `read_config()`, `write_config(cfg)`, `get_setting("a.b")`, `set_setting("a.b", raw)`, `read_table(t)`, `write_table(t, rows)`, `add_row(t, fields)` (assigns an id when absent), `update_row(t, id, changes)`, `delete_row(t, id)`, `save_car(vin, changes)` (adds the row on the first save), `set_specs(values, source, vin=, vehicle_id=)`, `rename_car(old, new)`, `read_template(n)`, `init(sample=False)`. `resolve_workspace_path(flag)` picks the folder: flag, then `CARSHOP_WORKSPACE`, then `./workspace` in the repo. `vehicles` is a table stored in `config.toml` as `[[vehicles]]`; the row functions treat it like the CSV tables. Errors: `ValidationError` for bad input, `WorkspaceError` for a missing workspace.
 - `analysis.py`: `build_state(ws, today=None)`, `check_line_items_for_offer(ws, offer_id, paperwork)`, `visit_decision(ws, dealer_id, request, words)`, plus the pure helpers `citable_level`, `analyze_offer`, `pick_best`, `best_trade`, `net_cost`, `derive_actions`, `check_line_items`, `visit_verdict`, `default_quote` and `offer_fields`.
+- `cars.py`: `with_cars(ws, state)` adds `spec_list`, `cars` and `models` to the state. The car list is built on every read and nothing is written, which is what lets an older workspace load unchanged.
 - `draft.py`: `draft_context(ws, dealer_id, round=None, today=None)`; fills `{{placeholder}}` templates (`first_name`, `contact_name`, `dealer_name`, `vehicle`, `best_otd`, `deadline`, `from_email`).
 - `drafts.py`: draft files under `<workspace>/drafts/round-N/{emails,phone,website}/` (files directly in `round-N/` are still read; kinds are email, `phone_script` and `web_form`; `new_draft` writes to `emails/`). `list_drafts(ws, round, dealer_id, status, with_body)`, `read_draft`, `show_draft`, `validate_front_matter(front)` (list of problems), `update_draft(ws, path, changes)` (tracking keys and status only; body untouched), `new_draft(ws, dealer_id, round, reply_to)`, `draft_args(ws, path)` (mail-tool fields plus a body-only copy under `drafts/.body/`). Paths are relative to the drafts folder. API: `GET/POST /api/drafts` (`?round=&dealer=&status=&body=1`), `GET/PATCH /api/drafts/round-N/<channel>/file.md`.
 - `export.py`: `export_csv(ws, out)` (folder, or a zip when `out` ends in `.zip`), `visit_brief(ws, dealer_id, today=None)`, `build_cheatsheet(...)`, `render_brief_text(brief)`, `load_tactics_data()`.
@@ -17,7 +18,9 @@ Call these from handlers; return their results as JSON. Map `ValidationError` to
 
 | Endpoint idea | Call |
 | --- | --- |
-| GET state | `analysis.build_state(ws)` |
+| GET state | `cars.with_cars(ws, analysis.build_state(ws))` |
+| PATCH a car, known from offers or saved | `ws.save_car(vin, changes)` |
+| POST spec-facts (the owner's correction) | `ws.set_specs(..., "owner")` |
 | POST/PATCH/DELETE a row | `ws.add_row` / `ws.update_row` / `ws.delete_row` (any table, including `vehicles`) |
 | GET/PUT settings | `ws.read_config()` / `ws.set_setting("section.key", value)` |
 | POST line-item check | `analysis.check_line_items_for_offer(ws, offer_id, paperwork)` |
@@ -35,13 +38,26 @@ Call these from handlers; return their results as JSON. Map `ValidationError` to
 ```
 today, config {buyer, preferences, rounds}, vehicles [row], dealers [row], trade_offers [row],
 messages [row], tasks [row], incentive_names [str],
-offers [offer row + otd_number, discount, discount_pct, citable ("signed"|"written"|"none"),
+offers [offer row + car_id, car_sold, otd_number, discount, discount_pct, citable ("signed"|"written"|"none"),
         target_status ("at_or_below_target"|"between"|"above_walk_away"|"no_target")],
 best {overall: offer id|null, overall_citable: offer id|null, by_vehicle: {vehicle id: offer id|null}},
 trade {best: trade row|null, net_cost_best_offer: number|null},
 round {current, due, complete, overdue, awaiting_dealers [dealer id]},
 actions [{dealer_id, round, kind, text}]   kinds: first_contact, follow_up, ask_itemized, counter, final_bid, buyers_order, task
 ```
+
+### Cars and models (added by `with_cars`)
+
+```
+spec_list [{key, label, kind, choices?, unit?, level, car_only?}]
+cars [{id, vin_complete, vehicle_id, dealer_id, quoted_by, listing_url, availability, checked_on, checked_days, stale,
+       interest, pros [str], cons [str], drive_notes, saved (the stored row), days_on_lot, msrp, msrp_source, msrp_disagrees,
+       offer_ids, best_offer, other_offer, advertised, specs {key: fact}}]
+models [{id, car_ids, loose_offer_ids, offer_ids, best_offer, other_offer, advertised, specs {key: fact}}]
+fact {value|null, varies, source, source_url, checked_on, from_model}
+```
+
+`best_offer` is the lowest citable offer and `other_offer` the lowest one nobody can cite. A null `value` is unknown and is never compared.
 
 ### Line-item check
 
@@ -61,6 +77,7 @@ Sign, counter, your call or leave is decided here and unit tested; the page only
 - A quote saved from a new sheet is known by its note, and is described as adding up to its total rather than matching.
 - A new price on paper (`new_total`) is judged like a total only. The old quote stays the written one, and nothing is saved, until the copied lines reach the new total.
 - `word`, `why` and `line` never name or hint at the target or walk-away, since the salesperson can see the screen.
+- `limits.sold_note` is set when the car behind the price to beat is sold. It is shown only in the limits window; the page itself just marks that there is a note.
 
 ## For the skill and data-file authors
 

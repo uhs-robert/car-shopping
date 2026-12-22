@@ -90,7 +90,12 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
         "offers": offers,
         "quote_id": quote["id"] if quote else "",
         "best_competing": (
-            {"otd": rival["otd_number"], "vehicle_id": rival["vehicle_id"], "citable": rival["citable"]}
+            {
+                "otd": rival["otd_number"],
+                "vehicle_id": rival["vehicle_id"],
+                "citable": rival["citable"],
+                "sold": rival["car_sold"],
+            }
             if rival
             else None
         ),
@@ -101,12 +106,24 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
         "phone_scripts": data.get("phone_scripts", []),
         "visit_lines": data.get("visit_lines", {}),
         "visit_replies": data.get("visit_replies", []),
-        "cheatsheet": build_cheatsheet(dealer, vehicle, quote, rival["otd_number"] if rival else None, data),
+        "cheatsheet": build_cheatsheet(
+            dealer,
+            vehicle,
+            quote,
+            rival["otd_number"] if rival else None,
+            data,
+            beat_sold=bool(rival and rival["car_sold"]),
+        ),
     }
 
 
 def build_cheatsheet(
-    dealer: dict, vehicle: dict | None, quote: dict | None, beat: float | None, data: dict
+    dealer: dict,
+    vehicle: dict | None,
+    quote: dict | None,
+    beat: float | None,
+    data: dict,
+    beat_sold: bool = False,
 ) -> dict:
     """The one-page desk sheet as ready-made text, so paper and terminal say the same thing.
 
@@ -169,6 +186,8 @@ def build_cheatsheet(
             "note": call_note,
             "target": money(target, "not set"),
             "walk_away": money(walk_away, "not set"),
+            # Below the fold with the limits: the salesperson sees the top of the sheet.
+            "sold_note": "The other car has been sold." if beat_sold else "",
         },
     }
 
@@ -205,5 +224,6 @@ def render_brief_text(brief: dict) -> str:
         "---- fold back at the desk: my limits ----",
         limits["note"],
         f"Target {limits['target']}    Leave above {limits['walk_away']}",
+        *([limits["sold_note"]] if limits["sold_note"] else []),
     ]
     return "\n".join(lines) + "\n"

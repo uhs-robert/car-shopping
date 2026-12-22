@@ -32,6 +32,7 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 
 - `config.toml`: buyer, preferences, rounds and due dates, vehicles with target and walk-away OTD. Comments are not preserved on save.
 - `dealers.csv`, `offers.csv`, `trade_offers.csv`, `messages.csv`, `tasks.csv`: validated tables, written through the CLI.
+- `cars.csv`: one row per VIN with its lot, listing link, availability, favorite or ruled out, and your notes. `specs.csv`: one fact per row about a car or a model, with its source. Both appear on the first save; a workspace without them works as it is.
 - `templates/round-1.md` to `round-4.md`: message templates; a workspace copy wins over `carshop/data/templates/`.
 
 ## CLI reference
@@ -44,7 +45,9 @@ The workspace is a folder, one per purchase. It is found from `--workspace`, the
 | `context <dealer id> [--round N] [--json]` | facts to cite and the filled round template |
 | `config get [key]`, `config set key value` | settings as `section.key` |
 | `round advance` | move to the next round |
-| `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`) with `key=value` fields |
+| `list/add/set/delete <table> ...` | edit a table (`dealers`, `offers`, `trade_offers`, `messages`, `tasks`, `vehicles`, `cars`, `specs`) with `key=value` fields; `set specs` is refused, use `specs set` |
+| `cars list`, `cars show <vin>`, `cars rename <old> <new>` | every car with a VIN; one car's facts and sources; correct a mistyped VIN on the car, its specs and its offers |
+| `specs names`, `specs set (--vin V \| --vehicle ID) --source S [--url U] name=value...` | the specs that can be recorded; record facts, never over a stronger source |
 | `dash [--port N]` | start the dashboard |
 | `export csv [--out PATH]` | every table to CSV in a folder or `.zip` |
 | `brief <dealer id> [--json]` | the desk cheatsheet as text |
@@ -60,10 +63,22 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 
 ## Dashboard
 
-`carshop dash` serves a plain HTML/JS dashboard on `127.0.0.1` (default port 8765): overview, offers, dealers with their incentive checklist, trade-ins, next actions, messages, drafts and settings, all editable with the same validation as the CLI. Two pages per dealer are for the visit itself:
+`carshop dash` serves a plain HTML/JS dashboard on `127.0.0.1` (default port 8765): overview, offers, cars, dealers with their incentive checklist, trade-ins, next actions, messages, drafts and settings, all editable with the same validation as the CLI. Two pages per dealer are for the visit itself:
 
 - **Visit mode** (`/visit/<dealer id>`) is the phone page for the desk. Five steps (arrive, check, drive, push, decide) each give one line to say and one main button, and "They said..." holds short answers. Every paperwork line starts unchecked, and it says OK TO SIGN only once each one is confirmed against the written quote. A price that was only spoken never replaces that quote, and a new price on paper replaces it only once you have copied its lines and they add up. Your target and walk-away appear only in the window that "Show" opens.
 - **Cheatsheet** (`/brief/<dealer id>`) prints the same steps and first answers on one US Letter page, with blanks for their numbers. Your limits are on the printed page only, below a fold line.
+
+## Cars
+
+The dashboard's Cars section lists every VIN found on an offer, plus any car you add, grouped by model. A car has its own page (prices, specs with their sources, offers, your notes and the dealer's listing link), and so does each model. Pick two to four cars or models to compare them side by side; rows that differ are shaded.
+
+- A fact nobody recorded reads Unknown, never "no" or zero. A car inherits its model's facts unless the model says they vary from car to car.
+- The specs compared are the list in `carshop/data/specs.json`; add an entry there to compare one more.
+- A value you save with Fix is yours, and filling from a listing or sticker never overwrites it. Emptying it removes the value (a car then takes its model's again), and it can be filled in again.
+- Favorite and Rule out only organize the list. They never change which offer is best.
+- A sold car's written price stays the price to beat. The offers, overview, car page, `status`, `context` and the cheatsheet say so, and visit mode says it in the window that "Show" opens.
+
+Restart a running dashboard after upgrading: an older one drops the model notes when it saves a vehicle.
 
 ## Phone access
 

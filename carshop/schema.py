@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 MONEY = "money"
 INT = "int"
@@ -15,11 +17,24 @@ YESNO = "yesno"
 LIST = "list"
 REF_DEALER = "ref_dealer"
 REF_VEHICLE = "ref_vehicle"
+VIN = "vin"
 
 INCENTIVES = ("loyalty", "conquest", "military", "first_responder", "graduate", "finance_rebates")
 PAYMENT_METHODS = ("cash", "outside_loan", "dealer_financing")
 MSRP_SOURCES = ("sticker", "quoted", "unknown")
 ROUNDS = (1, 2, 3, 4)
+AVAILABILITY = ("for_sale", "in_transit", "not_listed", "sold")
+INTEREST = ("favorite", "ruled_out")
+# Weakest first: a fact is only replaced by one from the same source or a later one.
+SPEC_SOURCES = ("brochure", "listing", "dealer", "sticker", "owner")
+# The value of a model-wide fact that differs from car to car, so no car may inherit it.
+VARIES = "varies"
+MAX_SPEC_TEXT = 200
+# The specs compared between cars, in the order shown. Adding one here needs no code change.
+SPECS: dict[str, dict] = {
+    spec["key"]: spec
+    for spec in json.loads((Path(__file__).resolve().parent / "data" / "specs.json").read_text("utf-8"))
+}
 
 
 class ValidationError(ValueError):
@@ -163,8 +178,41 @@ TABLES: dict[str, Table] = {
                 _f("target_otd", MONEY),
                 _f("walk_away_otd", MONEY),
                 _f("base_msrp", MONEY),
+                _f("pros", LIST),
+                _f("cons", LIST),
+                _f("drive_notes"),
             ),
             storage="config",
+        ),
+        Table(
+            "cars",
+            "",  # the id is the VIN, so none is ever assigned
+            (
+                _f("id", VIN, required=True),
+                _f("vehicle_id", REF_VEHICLE),
+                _f("dealer_id", REF_DEALER),
+                _f("listing_url"),
+                _f("availability", CHOICE, AVAILABILITY),
+                _f("checked_on", DATE),
+                _f("interest", CHOICE, INTEREST),
+                _f("pros", LIST),
+                _f("cons", LIST),
+                _f("drive_notes"),
+            ),
+        ),
+        Table(
+            "specs",
+            "s",
+            (
+                _f("id", required=True),
+                _f("vehicle_id", REF_VEHICLE),
+                _f("vin", VIN),
+                _f("name", required=True),
+                _f("value", required=True),
+                _f("source", CHOICE, SPEC_SOURCES, required=True),
+                _f("source_url"),
+                _f("checked_on", DATE),
+            ),
         ),
     )
 }
@@ -208,6 +256,21 @@ DEFAULT_CONFIG = {
 _MONEY_RE = re.compile(r"^-?\d+(\.\d+)?$")
 
 
+def normalize_vin(raw: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(raw or "").upper())
+
+
+def car_id(raw: str) -> str:
+    """The car a VIN field names, or "" when it names none. Every VIN has digits, so "TBD" or "n/a"
+    on two offers never turns them into one car."""
+    vin = normalize_vin(raw)
+    return vin if any(c.isdigit() for c in vin) else ""
+
+
+def is_web_url(value: str) -> bool:
+    return value.lower().startswith(("http://", "https://"))
+
+
 def split_list(value: str) -> list[str]:
     return [part.strip() for part in value.split(";") if part.strip()]
 
@@ -246,6 +309,10 @@ def _check_value(label: str, kind: str, choices: tuple[str, ...], raw: str) -> s
         raise ValueError(f"{label} must be yes or no, got {raw!r}")
     if kind == LIST:
         return "; ".join(split_list(raw))
+    if kind == VIN:
+        if not car_id(raw):
+            raise ValueError(f"{label} must be a VIN, got {raw!r}")
+        return car_id(raw)
     return raw.strip()
 
 
@@ -291,12 +358,11 @@ def validate_row(
         clean[field.name] = value
     if table_name == "offers":
         _check_offer_fields(clean, errors)
-    if (
-        table_name == "dealers"
-        and clean["form_url"]
-        and not clean["form_url"].lower().startswith(("http://", "https://"))
-    ):
-        errors.append("form_url must start with http:// or https://")
+    for name in ("form_url", "listing_url", "source_url"):
+        if clean.get(name) and not is_web_url(clean[name]):
+            errors.append(f"{name} must start with http:// or https://")
+    if table_name == "specs":
+        _check_spec_fields(clean, errors)
     if table_name == "offers" and clean["msrp_source"] == "":
         clean["msrp_source"] = "unknown"
     if table_name == "tasks" and clean["status"] == "":
@@ -320,6 +386,52 @@ def _check_offer_fields(clean: dict[str, str], errors: list[str]) -> None:
                 normalize_money(amount)
             except ValueError:
                 errors.append(f"{name} entry {item!r} needs a numeric amount after the colon")
+
+
+def _check_spec_fields(clean: dict[str, str], errors: list[str]) -> None:
+    if bool(clean["vehicle_id"]) == bool(clean["vin"]):
+        errors.append("a spec is about one model (vehicle_id) or one car (vin): set exactly one")
+    name, value = clean["name"], clean["value"]
+    if name and name not in SPECS:
+        errors.append(f"unknown spec {name!r}; specs: {', '.join(SPECS)}")
+        return
+    if not name:
+        return
+    if clean["vehicle_id"] and SPECS[name].get("car_only"):
+        errors.append(f"{name} differs from car to car, so record it on a car (vin)")
+    if not value:
+        return
+    if value.lower() == VARIES:
+        if not clean["vehicle_id"]:
+            errors.append(f"only a model can say {name} {VARIES}; leave a car's unknown value out")
+        clean["value"] = VARIES
+        return
+    try:
+        clean["value"] = _spec_value(SPECS[name], value)
+    except ValueError as exc:
+        errors.append(str(exc))
+
+
+def _spec_value(spec: dict, raw: str) -> str:
+    name, kind = spec["key"], spec["kind"]
+    if raw.lower() in ("unknown", "?", "n/a"):
+        raise ValueError(f"{name}: leave an unknown value out instead of recording {raw!r}")
+    if kind == "yesno":
+        return _check_value(name, YESNO, (), raw)
+    if kind == "choice":
+        match = next((c for c in spec["choices"] if c.lower() == raw.lower()), None)
+        if match is None:
+            raise ValueError(f"{name} must be one of {', '.join(spec['choices'])}, got {raw!r}")
+        return match
+    if kind == "number":
+        number = raw.replace(",", "").lower().removesuffix(spec.get("unit", "").lower()).strip()
+        if not re.match(r"^\d+(\.\d+)?$", number):
+            raise ValueError(f"{name} must be a number, got {raw!r}")
+        return number
+    text = " ".join(raw.split())
+    if len(text) > MAX_SPEC_TEXT:
+        raise ValueError(f"{name} must be at most {MAX_SPEC_TEXT} characters")
+    return text
 
 
 def validate_config_value(section: str, key: str, raw) -> object:

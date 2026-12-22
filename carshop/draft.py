@@ -48,6 +48,8 @@ def draft_context(
     warnings = []
     if current in (2, 4) and rival is None:
         warnings.append("No citable competing offer exists; do not cite any number.")
+    if rival and rival["car_sold"]:
+        warnings.append(f"${rival['otd_number']:,.2f}: {analysis.SOLD_WARNING}")
     contact = dealer["contacts"].split(";")[0].strip()
     values = {
         "first_name": config["buyer"]["first_name"],
@@ -64,7 +66,12 @@ def draft_context(
         "round": current,
         "offers": offers,
         "best_competing": (
-            {"otd": rival["otd_number"], "description": "comparable vehicle", "citable": rival["citable"]}
+            {
+                "otd": rival["otd_number"],
+                "description": "comparable vehicle",
+                "citable": rival["citable"],
+                "sold": rival["car_sold"],
+            }
             if rival
             else None
         ),

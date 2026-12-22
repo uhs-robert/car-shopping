@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from carshop import analysis, draft, drafts, export, schema
+from carshop import analysis, cars, draft, drafts, export, schema
 from carshop.schema import TABLES, ValidationError
 from carshop.workspace import Workspace
 
@@ -102,6 +102,19 @@ def _update_config(ws: Workspace, body: dict) -> dict:
     return ws.read_config()
 
 
+def _owner_fact(ws: Workspace, body: dict) -> dict:
+    """A correction typed in the dashboard: {vin or vehicle_id, name, value}; empty removes it."""
+    value = body.get("value")
+    written, _ = ws.set_specs(
+        # 0 and false are answers; only a missing or empty value clears.
+        {str(body.get("name", "")): "" if value is None else str(value)},
+        "owner",
+        vin=str(body.get("vin") or ""),
+        vehicle_id=str(body.get("vehicle_id") or ""),
+    )
+    return {"written": written}
+
+
 def _schema_payload() -> dict:
     """Field metadata so the browser can build forms; the server still validates every write."""
     tables = {
@@ -157,7 +170,9 @@ def _route_api(ws: Workspace, method: str, parts: list[str], query: dict, body) 
     head = parts[0] if parts else ""
     if method == "GET":
         if parts == ["state"]:
-            return _json(analysis.build_state(ws))
+            # Both read the car records, so no save may land between them.
+            with WRITE_LOCK:
+                return _json(cars.with_cars(ws, analysis.build_state(ws)))
         if parts == ["config"]:
             return _json(ws.read_config())
         if parts == ["schema"]:
@@ -191,6 +206,10 @@ def _route_api(ws: Workspace, method: str, parts: list[str], query: dict, body) 
             raise
         except (TypeError, ValueError) as exc:
             raise ValidationError([str(exc)]) from None
+    if head == "spec-facts" and method == "POST":
+        return _json(_owner_fact(ws, _require_object(body)))
+    if head == "cars" and len(parts) == 2 and method in ("PATCH", "PUT"):
+        return _json(ws.save_car(parts[1], _require_object(body)))
     if head == "drafts":
         return _route_drafts(ws, method, parts, query, body)
     if head in TABLES:

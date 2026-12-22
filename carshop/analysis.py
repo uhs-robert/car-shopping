@@ -10,7 +10,7 @@ import math
 import re
 from datetime import date
 
-from carshop.schema import INCENTIVES, split_list
+from carshop.schema import INCENTIVES, car_id, split_list
 from carshop.workspace import Workspace
 
 CITABLE_SIGNED = "signed"  # signed buyer's order with a VIN
@@ -18,6 +18,9 @@ CITABLE_WRITTEN = "written"  # itemized written OTD on an accepted payment metho
 CITABLE_NONE = "none"  # estimates and advertised prices are never cited
 
 FOLLOW_UP_AFTER_DAYS = 3
+
+# Said beside a price to beat whose car is gone. The price still counts; the owner decided that.
+SOLD_WARNING = "The car behind this price is marked sold, so there may be no car to buy at it."
 
 # The page writes this into the notes of a quote whose lines it copied off a new sheet at the desk.
 NEW_SHEET_NOTE = "on the buyer's order at the visit"
@@ -270,7 +273,8 @@ def derive_actions(rows: dict, config: dict, analyzed: list[dict], today: date) 
                 else:
                     add(
                         "counter",
-                        f"Counter, citing a written OTD of ${rival['otd_number']:,.2f} on a comparable vehicle.",
+                        f"Counter, citing a written OTD of ${rival['otd_number']:,.2f} on a comparable vehicle."
+                        + _sold_suffix(rival),
                     )
             elif not in_now and _stale(out_now, today):
                 add("follow_up", "Counter sent with no reply yet; send a follow-up.")
@@ -279,7 +283,8 @@ def derive_actions(rows: dict, config: dict, analyzed: list[dict], today: date) 
         elif current == 4 and best_dealer == did and not in_now:
             add(
                 "buyers_order",
-                "Visit with the best written number; after the visit, get their in-store number as a buyer's order by email.",
+                "Visit with the best written number; after the visit, get their in-store number as a buyer's order by email."
+                + _sold_suffix(best),
             )
     for task in rows["tasks"]:
         if task["status"] != "done":
@@ -295,6 +300,10 @@ def derive_actions(rows: dict, config: dict, analyzed: list[dict], today: date) 
     return actions
 
 
+def _sold_suffix(offer: dict) -> str:
+    return " (The car behind that number is marked sold.)" if offer.get("car_sold") else ""
+
+
 def _stale(out_msgs: list[dict], today: date) -> bool:
     last = max((m["date"] for m in out_msgs if m["date"]), default="")
     age = _days_since(last, today)
@@ -307,7 +316,8 @@ def _stale(out_msgs: list[dict], today: date) -> bool:
 def build_state(ws: Workspace, today: date | str | None = None) -> dict:
     """Everything the CLI and the dashboard show, as plain JSON-serializable data.
 
-    Keys: today, config, vehicles, dealers, offers (analyzed), trade_offers, messages, tasks,
+    Keys: today, config, vehicles, dealers, offers (analyzed, each with car_id and car_sold),
+    trade_offers, messages, tasks,
     best {overall, overall_citable, by_vehicle; all three are citable offers only}, trade {best, net_cost_best_offer},
     round {current, due, complete, overdue, awaiting_dealers}, actions, incentive_names.
     """
@@ -319,6 +329,10 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
         analyze_offer(o, vehicles.get(o["vehicle_id"]), config["preferences"], rows["offers"])
         for o in rows["offers"]
     ]
+    sold = {car_id(c["id"]) for c in ws.read_table("cars") if c["availability"] == "sold"}
+    for o in analyzed:
+        o["car_id"] = car_id(o["vin"])
+        o["car_sold"] = o["car_id"] in sold
     best_citable = pick_best(analyzed, citable_only=True)
     by_vehicle = {}
     for vid in vehicles:
@@ -586,6 +600,7 @@ def visit_verdict(
     refused: bool = False,
     exclude_add_ons: bool = True,
     new_total: float | None = None,
+    beat_sold: bool = False,
 ) -> dict:
     """Sign, counter, your call or leave, and the one line to say about it.
 
@@ -656,6 +671,14 @@ def visit_verdict(
 
     push_line = words["push_no_rival"] if beat is None else words["push"].format(beat=dollars(beat))
 
+    def sold_note(code: str) -> str:
+        """For the limits window only, so it names no dealer and no limit."""
+        if not beat_sold or beat is None:
+            return ""
+        if code in ("no_beat", "spoken_no_beat"):
+            return "The other car has been sold, so there may be nothing to go back to if you leave."
+        return "The other car has been sold."
+
     def verdict(code: str, cls: str, word: str, why: str, line: str) -> dict:
         return {
             "code": code,
@@ -682,6 +705,7 @@ def visit_verdict(
                 "target": target,
                 "beat": beat,
                 "walk_away": walk_away,
+                "sold_note": sold_note(code),
             },
         }
 
@@ -842,6 +866,7 @@ def visit_decision(ws: Workspace, dealer_id: str, request: dict, words: dict[str
         refused=bool(request.get("refused")),
         exclude_add_ons=state["config"]["preferences"].get("exclude_add_ons", "yes") == "yes",
         new_total=price("new_total"),
+        beat_sold=bool(rival and rival["car_sold"]),
     )
     if price("new_total") is not None and result["adopted"]:
         result["new_offer"] = offer_fields(result["adopted"])
