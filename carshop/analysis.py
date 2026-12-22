@@ -222,17 +222,25 @@ def _is_itemized_total(offer: dict) -> bool:
     return offer["otd_number"] is not None and offer["otd_kind"] == "itemized"
 
 
+def _offered_together(one: dict, other: dict) -> bool:
+    """Whether two quotes are a choice of APR the dealer gave at once, so neither revises the other."""
+    rates = to_number(one.get("apr")), to_number(other.get("apr"))
+    same_time = one["date"] == other["date"] and one["round"] == other["round"]
+    return same_time and None not in rates and rates[0] != rates[1]
+
+
 def _replaces(new: dict, old: dict) -> bool:
     """Whether a dealer's later itemized quote takes the place of an earlier one. Quotes for two known
     VINs both stand, and so do a price with and a price without financing. A quote that leaves out its
     vehicle or its financing may be about either, so it replaces both rather than leave an outdated
-    price to cite."""
+    price to cite. Quotes offered together at different APRs both stand."""
     new_car, old_car = car_id(new["vin"]), car_id(old["vin"])
     may_be_same_model = new["vehicle_id"] in ("", old["vehicle_id"]) or (new_car and new_car == old_car)
     return bool(
         may_be_same_model
         and (not new_car or not old_car or new_car == old_car)
         and (new["financing"] == old["financing"] or not new["financing"] or not old["financing"])
+        and not _offered_together(new, old)
     )
 
 
@@ -845,11 +853,23 @@ def is_written_quote(offer: dict) -> bool:
 
 
 def default_quote(offers: list[dict]) -> dict | None:
-    """The offer a visit is checked against: the latest itemized one, else the latest written one."""
+    """The offer a visit is checked against: the latest itemized one, else the latest written one.
+    Of a choice of APRs, the cheapest."""
     written = [o for o in offers if is_written_quote(o)]
     pool = [o for o in written if o.get("otd_kind") == "itemized"] or written
     # The order current_offers uses, so a visit is never checked against a quote that was replaced.
-    return _in_log_order(pool, "date", "round")[-1] if pool else None
+    if not pool:
+        return None
+    latest = _in_log_order(pool, "date", "round")[-1]
+    # A choice of APR is logged in no meaningful order, so the last row may be the dearer one.
+    choices = [
+        o
+        for o in pool
+        if not o.get("superseded")
+        and _offered_together(o, latest)
+        and all(o.get(k) == latest.get(k) for k in ("vehicle_id", "car_id", "financing"))
+    ]
+    return min([latest, *choices], key=quote_total)
 
 
 def dollars(amount: float) -> str:
