@@ -29,7 +29,6 @@ const money = (v) => {
   const n = Number(v);
   return (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 };
-const pct = (v) => (v === null || v === undefined || v === "" ? "" : Number(v).toFixed(1) + "%");
 const by_id = (rows, id) => rows.find((r) => r.id === id);
 const dealer_name = (id) => (by_id(state.dealers, id) || { name: id || "" }).name;
 const vehicle_label = (id) => {
@@ -55,17 +54,6 @@ async function reload() {
 
 /* ---------- small renderers ---------- */
 
-function citable_tag(level) {
-  const cls = { signed: "good", written: "warn", none: "" }[level] || "";
-  const text = { signed: "signed - citable", written: "written - citable", none: "not citable" }[level] || level;
-  return `<span class="tag ${cls}">${esc(text)}</span>`;
-}
-// An itemized price is cited only once it is known whether it needs the dealer's financing.
-function financing_tag(o) {
-  if (o.otd_kind !== "itemized") return "";
-  const [cls, text] = { without: ["", "no financing needed"], with: ["warn", "needs their financing"] }[o.financing] || ["bad", "ask: needs financing?"];
-  return `<span class="tag ${cls}">${text}</span>`;
-}
 function waiting_tag(dealer_id) {
   const w = state.waiting[dealer_id];
   if (!w) return "";
@@ -76,19 +64,6 @@ function waiting_html() {
     .map(([id, w]) => `<li>${esc(dealer_name(id))} <span class="muted">since ${esc(w.since || "an undated message")}</span></li>`).join("");
   const card = (owes, title) => `<div class="card"><div class="muted">${title}</div>${names(owes) ? `<ul>${names(owes)}</ul>` : '<div class="muted">Nobody</div>'}</div>`;
   return `<h2>Who owes the next reply</h2><div class="grid">${card("buyer", "You owe")}${card("dealer", "They owe")}</div>`;
-}
-function msrp_tag(o) {
-  const basis = `<span class="tag ${o.msrp_source === "sticker" ? "good" : ""}">${esc(o.discount_basis)}</span>`;
-  const flag = o.msrp_flag ? ` <span class="tag bad" title="${esc(o.msrp_note)}">MSRP mismatch</span>` : "";
-  return basis + flag;
-}
-function target_tag(status) {
-  const map = {
-    at_or_below_target: ["good", "at or below target"], between: ["warn", "between target and walk-away"],
-    above_walk_away: ["bad", "above walk-away"], no_target: ["", "no target set"],
-  };
-  const [cls, text] = map[status] || ["", status];
-  return `<span class="tag ${cls}">${esc(text)}</span>`;
 }
 /* ---------- sorting ---------- */
 
@@ -299,38 +274,120 @@ function history_html(ids) {
   return fold("offer_history", `Show history (${ids.length} replaced)`, table_html("history", ["Dealer", "Car", "OTD", "Kind", "Date", ""], rows, "stack"));
 }
 
+/* ---------- the overview ---------- */
+
+// What it says is decided in analysis.overview; this only words the numbers and draws the rows.
+const ROWS_SHOWN = 8;
+const DRAFT_BUTTONS = { draft: "Review draft", approved: "Open draft", saved: "Send from mail" };
+
+const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+const count_of = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function deadline_html(days) {
+  if (days === null) return '<a class="big" href="#/settings">No deadline set</a>';
+  const text = days > 0 ? `${count_of(days, "day")} left` : days === 0 ? "Deadline is today" : "Deadline passed";
+  return `<div class="big" title="${esc(state.config.buyer.deadline)}">${text}</div>`;
+}
+
+function round_words() {
+  const r = state.round, days = state.overview.round_ends_in;
+  if (r.complete) return `Round ${r.current} is complete`;
+  if (r.overdue) return `Round ${r.current} is overdue`;
+  if (days === null || days < 0) return `Round ${r.current}`;
+  return `Round ${r.current} ends ${days === 0 ? "today" : `in ${count_of(days, "day")}`}`;
+}
+
+function distance_html(to_target) {
+  if (!to_target) return "";
+  const cls = { at_or_below_target: "good", between: "warn", above_walk_away: "bad" }[to_target.status] || "";
+  const amount = to_target.amount;
+  const text = amount === 0 ? "at target" : `${money(Math.abs(amount))} ${amount > 0 ? "over" : "under"} target`;
+  return `<span class="distance ${cls}">${text}</span>`;
+}
+
+function cite_warning_html(car) {
+  const notes = car.notes.join(", ");
+  if (car.citable) return notes ? `<div class="small">${esc(capitalize(notes))}</div>` : "";
+  const instead = car.cite
+    ? ` Cite <strong>${money(car.cite.otd)}</strong> instead${car.cite.notes.length ? ` (${esc(car.cite.notes.join(", "))})` : ""}`
+    : "";
+  return `<div class="small">${esc(capitalize(notes))}: don't cite it.${instead}</div>`;
+}
+
+function strip_html() {
+  const r = state.round;
+  const cars = state.overview.cars.map((car) => `<a class="car_price" href="#/offers"><div class="car_name">${esc(car.car)}</div>${
+    car.price === null
+      ? '<div class="muted">No price yet</div>'
+      : `<div class="car_numbers"><span class="big">${money(car.price)}</span> ${distance_html(car.to_target)}</div>
+        <div class="small muted">${esc(dealer_name(car.dealer_id))}</div>${cite_warning_html(car)}`}</a>`);
+  const advance = r.current < 4 && (r.complete || r.overdue) ? `<button id="advance_round">Advance to round ${r.current + 1}</button>` : "";
+  return `<div class="card strip"><div class="strip_time">${deadline_html(state.overview.days_left)}<div class="muted">${esc(round_words())}</div>${advance}</div>
+    ${cars.join("") || '<a class="car_price" href="#/settings">No cars yet: add one in Settings</a>'}</div>`;
+}
+
+const draft_anchor = (path) => `draft_${path.replace(/[^\w-]/g, "_")}`;
+
+// The unsent draft for the first of the row's rounds that has one. Phone scripts are not sent.
+function draft_to_open(row) {
+  const mine = drafts.filter((x) => x.dealer_id === row.dealer_id && x.status !== "sent" && x.kind !== "phone_script");
+  const preferred = by_id(state.dealers, row.dealer_id)?.contact_method === "form" ? "web_form" : "email";
+  for (const round of row.draft_rounds) {
+    const found = mine.filter((x) => x.round === round);
+    if (found.length) return found.find((x) => x.kind === preferred) || found[0];
+  }
+  return null;
+}
+
+function move_button(row, first) {
+  const cls = first ? "btn primary" : "btn";
+  if (row.kind === "buyers_order") return `<a class="${cls}" href="/visit/${encodeURIComponent(row.dealer_id)}">Visit mode</a>`;
+  const draft = draft_to_open(row);
+  return draft ? `<a class="${cls}" href="#/drafts/${draft_anchor(draft.path)}">${DRAFT_BUTTONS[draft.status] || "Review draft"}</a>` : "";
+}
+
+function move_html(row, first) {
+  const who = row.dealer_id
+    ? `<a class="who" href="#/dealers/dealer_${esc(row.dealer_id)}">${esc(dealer_name(row.dealer_id))}</a>`
+    : '<span class="who">Your task</span>';
+  const theirs = row.theirs
+    ? `<div class="theirs">${esc([`${row.theirs.car} ${money(row.theirs.otd)}`.trim(), ...row.theirs.notes].join(", "))}</div>`
+    : "";
+  const more = row.more.length
+    ? `<details class="small"><summary>${row.more.length} more</summary>${row.more.map((step) => `<div>${esc(step)}</div>`).join("")}</details>`
+    : "";
+  return `<li${first ? ' class="first"' : ""}><div class="top">${who}${theirs}</div>
+    <div class="step">${esc(row.step)}${more}</div><div class="act">${move_button(row, first)}</div></li>`;
+}
+
+function group_html(title, rows, cls = "", empty = "") {
+  if (!rows.length && !empty) return "";
+  const list = (part, start) => `<ul class="moves">${part.map((row, i) => move_html(row, !cls && start + i === 0)).join("")}</ul>`;
+  const rest = rows.slice(ROWS_SHOWN);
+  const body = rows.length
+    ? list(rows.slice(0, ROWS_SHOWN), 0) + (rest.length ? `<details class="rest"><summary>Show ${rest.length} more</summary>${list(rest, ROWS_SHOWN)}</details>` : "")
+    : `<p class="muted nothing">${empty}</p>`;
+  return `<section class="${cls}"><h2>${title} <span class="muted">${rows.length}</span></h2><div class="card move_card">${body}</div></section>`;
+}
+
+function unlisted_html(title, ids) {
+  return ids.length ? `<p class="muted small">${title}: ${esc(ids.map(dealer_name).join(", "))}</p>` : "";
+}
+
 /* ---------- views ---------- */
 
 const views = {
   overview() {
-    const best = by_id(state.offers, state.best.overall);
-    const r = state.round;
-    const flags = [];
-    if (r.complete) flags.push('<span class="tag good">round complete</span>');
-    if (r.overdue) flags.push('<span class="tag bad">round overdue</span>');
-    const awaiting = r.awaiting_dealers.map(dealer_name).join(", ");
-    const trade = state.trade;
-    return `<h1>Overview</h1>
-    <div class="grid">
-      <div class="card"><div class="muted">Best offer (lowest citable OTD)</div>
-        ${best ? `<div class="big">${money(best.otd_number)}</div><div>${esc(dealer_name(best.dealer_id))} - ${esc(vehicle_label(best.vehicle_id))}</div>
-        <div>${citable_tag(best.citable)} ${financing_tag(best)} ${target_tag(best.target_status)}</div>
-        <div class="muted">${money(best.discount)} (${pct(best.discount_pct)}) ${esc(best.discount_basis)}</div>${best.msrp_flag ? `<div>${msrp_tag(best)}</div>` : ""}${sold_notice(best)}` : '<div class="muted">None yet. Only signed or written itemized offers can be the best offer.</div>'}
-      </div>
-      <div class="card"><div class="muted">Deadline</div><div class="big">${esc(state.config.buyer.deadline || "not set")}</div><div class="muted">Today ${esc(state.today)}</div></div>
-      <div class="card"><div class="muted">Current round</div><div class="big">Round ${esc(r.current)}</div>
-        <div>Due ${esc(r.due || "not set")} ${flags.join(" ")}</div>
-        <div class="muted">${awaiting ? "Awaiting: " + esc(awaiting) : "No dealers outstanding"}</div>
-        <div class="toolbar" style="margin-top:.5rem">${r.current < 4 ? '<button id="advance_round">Advance to round ' + (r.current + 1) + "</button>" : ""}</div>
-      </div>
-      <div class="card"><div class="muted">Trade-in</div>
-        ${trade.best ? `<div class="big">${money(trade.best.amount)}</div><div>${esc(trade.best.source)}</div>
-        <div class="muted">Net cost with best offer: ${money(trade.net_cost_best_offer)}</div>${sold_notice(best)}` : '<div class="muted">No trade-in offers recorded.</div>'}
-      </div>
-    </div>
-    <h2>Next actions</h2>${actions_table("next_actions", state.actions.slice(0, 8))}
-    ${state.actions.length > 8 ? '<p><a href="#/actions">All actions</a></p>' : ""}
-    ${waiting_html()}`;
+    const o = state.overview;
+    const nothing = state.dealers.length ? "Nothing to do right now." : 'No dealers yet. <a href="#/dealers">Add one</a>.';
+    return `${strip_html()}
+    ${group_html("Your move", o.your_move, "", nothing)}
+    ${group_html("Waiting on them", o.waiting, "quiet")}
+    ${group_html("On hold", o.on_hold, "quiet")}
+    ${unlisted_html("Declined", o.declined)}
+    ${unlisted_html("Not contacted", o.not_contacted)}
+    ${unlisted_html("Nothing to do now", o.quiet)}
+    <p><a href="#/actions">All actions and tasks</a></p>`;
   },
 
   offers() {
@@ -450,7 +507,7 @@ function draft_card(x) {
   const link = web_form && /^https?:\/\//i.test(x.form_url || "") ? `<a href="${esc(x.form_url)}" target="_blank" rel="noopener noreferrer">Open the dealer's form</a>` : "";
   const form_facts = web_form ? `<div class="muted">${esc([x.vehicle, x.vin].filter(Boolean).join(" - "))}</div>` : "";
   const copy = web_form ? `<button type="button" data-copy_draft="${esc(x.path)}">Copy text</button>` : "";
-  return `<details class="card"><summary><strong>${esc(title)}</strong> <span class="tag">${esc(x.status)}</span>
+  return `<details class="card" id="${esc(draft_anchor(x.path))}"><summary><strong>${esc(title)}</strong> <span class="tag">${esc(x.status)}</span>
     <span class="muted">${esc(x.path)}</span></summary>
     <div class="toolbar">Status ${status_select(x.path, x.status)} ${link} ${copy}</div>
     ${form_facts}
@@ -568,7 +625,9 @@ function render() {
   document.getElementById("main").innerHTML = views[view]();
   render_tray(section === "cars" && view !== "compare");
   const anchor = location.hash.split("/")[2];
-  if (anchor) document.getElementById(anchor)?.scrollIntoView();
+  const target = anchor && document.getElementById(anchor);
+  if (target?.tagName === "DETAILS") target.open = true;
+  target?.scrollIntoView();
 }
 
 async function refresh() {
