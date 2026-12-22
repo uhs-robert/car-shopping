@@ -214,7 +214,10 @@ class AnalysisTests(unittest.TestCase):
             state = analysis.build_state(make_ws(tmp), TODAY)
             kinds = {(a["dealer_id"], a["kind"]) for a in state["actions"]}
             self.assertIn(("lakeside-hyundai", "counter"), kinds)
-            self.assertIn(("fairview-hyundai", "confirm_quote"), kinds)
+            (fairview,) = [a for a in state["actions"] if a["dealer_id"] == "fairview-hyundai"]
+            self.assertEqual(fairview["kind"], "ask_itemized")
+            self.assertIn("$31,700.00", fairview["text"])
+            self.assertNotIn("31,990", fairview["text"])
             self.assertIn(("harbor-kia", "ask_itemized"), kinds)
             self.assertIn(("northgate-hyundai", "task"), kinds)
             self.assertTrue(state["round"]["overdue"])

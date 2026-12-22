@@ -264,7 +264,7 @@ def _replaces(new: dict, old: dict) -> bool:
     )
 
 
-def _is_written_total(offer: dict) -> bool:
+def is_written_total(offer: dict) -> bool:
     """A total in writing with no breakdown. A spoken price is saved as an estimate, so it is not one."""
     return offer["otd_number"] is not None and not offer["otd_kind"]
 
@@ -327,14 +327,14 @@ def _replacements(analyzed: list[dict]) -> tuple[set[str], dict[str, str]]:
                 continue
             later = [n for n in everything[index + 1 :] if _replaces(n, old)]
             if not _is_itemized_total(old):
-                written = _is_written_total(old)
+                written = is_written_total(old)
                 if any(
                     n["otd_number"] is not None and not (written and _is_spoken_or_advertised(n))
                     for n in later
                 ):
                     replaced.add(old["id"])
                 continue
-            raised = _outdating_total(old, [n for n in later if _is_written_total(n)])
+            raised = _outdating_total(old, [n for n in later if is_written_total(n)])
             if raised:
                 replaced.add(old["id"])
                 outdated[old["id"]] = raised["id"]
@@ -370,14 +370,37 @@ def comparable_total(offer: dict | None) -> float | None:
     return total - sum(line["amount"] for line in parse_lines(offer["add_ons"]))
 
 
-def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
-    """What a dealer's price on one car calls for: {kind, vehicle_id, cite, own, unconfirmed}.
+def _may_be_on(offer: dict, vehicle_id: str, same_dealer: list[dict]) -> bool:
+    """Whether an offer may be about this vehicle: it says so, or it names none and its VIN is not
+    known from that dealer's other offers as another vehicle."""
+    if offer["vehicle_id"] == vehicle_id:
+        return True
+    car = car_id(offer["vin"])
+    named = {o["vehicle_id"] for o in same_dealer if o["vehicle_id"] and car and car_id(o["vin"]) == car}
+    return vehicle_id in named or not (offer["vehicle_id"] or named)
 
-    kind is `counter` (cite the offers in `cite`), `confirm_financing`, `confirm_quote` (nobody is
-    lower on the same terms, so no price is cited) or `ask_itemized`. `own` is the dealer's quote to
-    confirm and `unconfirmed` their quote that does not say whether it depends on financing.
-    """
-    own = [
+
+def own_totals(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> list[dict]:
+    """The dealer's standing written totals with no breakdown that may be about one car. They limit
+    what this dealer is asked to beat, confirm or honor, and are never cited to anyone else."""
+    mine = [o for o in analyzed if o["dealer_id"] == dealer_id]
+    return [o for o in current_offers(mine) if is_written_total(o) and _may_be_on(o, vehicle_id, mine)]
+
+
+def own_total_for(analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle_id: str) -> dict | None:
+    """The lowest of `own_totals` on the financing condition of `quote`, the most a visit may accept.
+    When either side leaves its condition out, the two may be the same. A quote that names no vehicle
+    may be for any car, so then every total of the dealer counts."""
+    condition = quote["financing"] if quote else ""
+    if quote and quote["vehicle_id"]:
+        totals = own_totals(analyzed, dealer_id, vehicle_id)
+    else:
+        totals = [o for o in current_offers(analyzed) if o["dealer_id"] == dealer_id and is_written_total(o)]
+    return pick_best([o for o in totals if not condition or o["financing"] in ("", condition)])
+
+
+def _own_itemized(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> list[dict]:
+    return [
         o
         for o in current_offers(analyzed)
         if vehicle_id
@@ -385,15 +408,47 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
         and o["dealer_id"] == dealer_id
         and _is_itemized_total(o)
     ]
-    unconfirmed = pick_best([o for o in own if not o["financing"]])
-    step = {"vehicle_id": vehicle_id, "cite": [], "own": None, "unconfirmed": unconfirmed}
-    if not own:
-        return {**step, "kind": "ask_itemized"}
 
-    # An unconfirmed quote is taken as one without a condition: a price below it is then lower
-    # whichever way the dealer answers.
-    own_without = min((comparable_total(o) for o in own if o["financing"] != "with"), default=None)
-    own_with = min((comparable_total(o) for o in own if o["financing"] == "with"), default=None)
+
+def _lowest_by_condition(own: list[dict]) -> tuple[float | None, float | None]:
+    """A dealer's lowest price (without, with) a financing condition. One that does not say is taken as
+    one without: a price below it is then lower whichever way the dealer answers."""
+    without = min((comparable_total(o) for o in own if o["financing"] != "with"), default=None)
+    financed = min((comparable_total(o) for o in own if o["financing"] == "with"), default=None)
+    return without, financed
+
+
+def beat_limit(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> float | None:
+    """The dealer's own written total that a rival's price without financing must not be above to be
+    shown to them, or None. A total that needs their financing counts only when no price of theirs
+    does without it, the rule `price_step` cites by."""
+    without, financed = _lowest_by_condition(own_totals(analyzed, dealer_id, vehicle_id))
+    if without is not None:
+        return without
+    itemized, _ = _lowest_by_condition(_own_itemized(analyzed, dealer_id, vehicle_id))
+    return financed if itemized is None else None
+
+
+def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
+    """What a dealer's price on one car calls for: {kind, vehicle_id, cite, own, unconfirmed}.
+
+    kind is `counter` (cite the offers in `cite`), `confirm_financing`, `confirm_quote` (nobody is
+    lower on the same terms, so no price is cited) or `ask_itemized`. `own` is the dealer's quote to
+    confirm or their written total to itemize, and `unconfirmed` their quote that does not say whether
+    it depends on financing.
+    """
+    quotes = _own_itemized(analyzed, dealer_id, vehicle_id)
+    totals = own_totals(analyzed, dealer_id, vehicle_id)
+    total = pick_best(totals)
+    unconfirmed = pick_best([o for o in quotes if not o["financing"]])
+    if unconfirmed and total and total["otd_number"] < unconfirmed["otd_number"]:
+        # Asking about the higher price would offer to pay it.
+        unconfirmed = None
+    step = {"vehicle_id": vehicle_id, "cite": [], "own": None, "unconfirmed": unconfirmed}
+    if not quotes:
+        return {**step, "kind": "ask_itemized", "own": total}
+
+    own_without, own_with = _lowest_by_condition(quotes + totals)
     rival = competing_prices(analyzed, dealer_id, vehicle_id)
     without, financed = rival["without"], rival["with"]
     if without and without["otd_number"] < (own_with if own_without is None else own_without):
@@ -402,14 +457,16 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
     # so it goes to them only beside one on their own terms.
     if financed and (step["cite"] or own_with is not None):
         lower_than = [own_without, own_with, without["otd_number"] if without else None]
-        if all(financed["otd_number"] < total for total in lower_than if total is not None):
+        if all(financed["otd_number"] < limit for limit in lower_than if limit is not None):
             step["cite"].append(financed)
 
     if step["cite"]:
         return {**step, "kind": "counter"}
     if unconfirmed:
         return {**step, "kind": "confirm_financing", "own": unconfirmed}
-    quote = pick_best(own, citable_only=True)
+    quote = pick_best(quotes, citable_only=True)
+    if total and total["otd_number"] < (quote or pick_best(quotes))["otd_number"]:
+        return {**step, "kind": "ask_itemized", "own": total}
     return {**step, "kind": "confirm_quote" if quote else "ask_itemized", "own": quote}
 
 
@@ -494,6 +551,9 @@ def price_steps(
                     and not _only_confirms(messages[i])
                     and _step_when_sent(analyzed, messages, i, dealer_id, vehicle_id)["kind"] == "counter"
                 )
+            elif step["kind"] == "ask_itemized":
+                # Asked again after every answer that still is not itemized.
+                continue
             else:
                 known = bool(step["own"]) and _known_when_sent(
                     step["own"], i, messages, if_unsure=purpose == "confirm"
@@ -602,6 +662,20 @@ def _close_date(config: dict, current: int, today: date) -> str:
     return ""
 
 
+def _expired_suffix(offer: dict) -> str:
+    return f" (expired {offer['expiry']})" if offer["expired"] else ""
+
+
+def _itemize_text(total: dict) -> str:
+    """What to ask about a dealer's written total."""
+    text = f"Ask for their written total of ${total['otd_number']:,.2f}{_expired_suffix(total)} itemized"
+    text += ", with the VIN" if total["financing"] else ", with the VIN and whether it depends on financing"
+    text += ". Cite no other price."
+    if not total["vehicle_id"]:
+        text += f" It names no vehicle; set vehicle_id on offer {total['id']} once they say."
+    return f"{text} Log it with purpose=price_request."
+
+
 def _cited(offer: dict) -> str:
     return f"${offer['otd_number']:,.2f} {FINANCING_PHRASES[offer['financing']]}{_sold_suffix(offer)}"
 
@@ -645,21 +719,19 @@ def derive_actions(
         held = on_hold(dealer, today)
         # Cars whose raised price has a written total standing but no itemized quote on the same terms.
         # A raise that a later itemized quote replaced leaves no total to ask about.
-        unquoted = list(
-            dict.fromkeys(
-                o["vehicle_id"]
-                for o in analyzed
-                if o["dealer_id"] == did
-                and o["outdated_by"]
-                and any(_is_written_total(t) and _same_car(t, o) for t in offers)
-                and not any(
-                    _is_itemized_total(s)
-                    and (s["vehicle_id"], s["financing"]) == (o["vehicle_id"], o["financing"])
-                    and _same_car(s, o)
-                    for s in offers
-                )
+        unquoted = {
+            o["vehicle_id"]: pick_best([t for t in offers if is_written_total(t) and _same_car(t, o)])
+            for o in analyzed
+            if o["dealer_id"] == did
+            and o["outdated_by"]
+            and any(is_written_total(t) and _same_car(t, o) for t in offers)
+            and not any(
+                _is_itemized_total(s)
+                and (s["vehicle_id"], s["financing"]) == (o["vehicle_id"], o["financing"])
+                and _same_car(s, o)
+                for s in offers
             )
-        )
+        }
 
         def add(kind: str, text: str, round_number: int = current, did=did, held=held) -> None:
             # Naming the vehicle of an offer is bookkeeping, so it is not held back.
@@ -674,12 +746,12 @@ def derive_actions(
                 f"Set it with `carshop set offers {offer['id']} vehicle_id=...`.",
             )
         if may_write:
-            for vehicle_id in unquoted:
+            for vehicle_id, total in unquoted.items():
                 car = vehicle_name(vehicles.get(vehicle_id, {"id": vehicle_id})) or "car"
                 add(
                     "ask_itemized",
                     f"A newer, higher total on the {car} means their itemized price is no longer cited. "
-                    "Ask for their latest total itemized.",
+                    + _itemize_text(total),
                 )
         for step in steps:
             car = vehicle_name(vehicles.get(step["vehicle_id"], {"id": step["vehicle_id"]}))
@@ -718,7 +790,14 @@ def derive_actions(
                 and may_write
                 and step["vehicle_id"] not in unquoted
             ):
-                add("ask_itemized", f"Ask for the itemized total on the {car} again, without add-ons.")
+                if step["own"]:
+                    add(
+                        "ask_itemized",
+                        f"They wrote a total on the {car} below their itemized price. "
+                        + _itemize_text(step["own"]),
+                    )
+                else:
+                    add("ask_itemized", f"Ask for the itemized total on the {car} again, without add-ons.")
 
         if current == 1:
             has_quote = any(o["citable"] != CITABLE_NONE for o in offers) or unplaced
@@ -728,10 +807,11 @@ def derive_actions(
             elif (in_now or offers) and not has_quote and may_write and not unquoted:
                 add("ask_itemized", "Ask for a written itemized OTD or buyer's order and every incentive.")
         elif current == 2 and not steps and not unplaced and may_write and not unquoted:
+            total = pick_best([o for o in offers if is_written_total(o)])
             add(
                 "ask_itemized",
                 "No itemized price from them yet, so there is nothing to counter. "
-                "Ask for a written itemized OTD or buyer's order.",
+                + (_itemize_text(total) if total else "Ask for a written itemized OTD or buyer's order."),
             )
         elif current == 3 and not out_now:
             add(
@@ -872,7 +952,7 @@ def _cell_order(offer: dict) -> tuple[int, float]:
     never does, and an outdated price is last."""
     if offer["outdated_by"]:
         rank = 3
-    elif _is_written_total(offer):
+    elif is_written_total(offer):
         rank = 0
     else:
         rank = 1 if _is_itemized_total(offer) else 2
@@ -904,7 +984,7 @@ def _board_cell(quotes: list[dict], preferences: dict) -> list[dict]:
                 "otd": offer["otd_number"],
                 "solid": _solidity(offer),
                 "lines_missing": _is_itemized_total(offer) and not is_itemized(offer),
-                "not_itemized": _is_written_total(offer) and has_itemized,
+                "not_itemized": is_written_total(offer) and has_itemized,
                 "vin_label": _vin_label(offer),
                 "apr": offer["apr"] if len(apr_choices) > 1 and _is_itemized_total(offer) else "",
                 "add_ons": add_ons,
@@ -1304,6 +1384,8 @@ def visit_verdict(
     exclude_add_ons: bool = True,
     new_total: float | None = None,
     beat_sold: bool = False,
+    own_total: float | None = None,
+    beat_limit: float | None = None,
 ) -> dict:
     """Sign, counter, your call or leave, and the one line to say about it.
 
@@ -1317,12 +1399,22 @@ def visit_verdict(
     moved, so it is judged like a total-only quote and `offer` stays the written quote until the
     copied lines reach it.
 
+    `own_total` is the lowest total the dealer has standing in writing on the same terms, with no
+    breakdown. The quote's lines still say which fees were added, but no price above this total is
+    signed, taken down or saved. A quote with no lines to check gives way to it. `beat` is kept off the
+    screen above `beat_limit` (see the function of that name).
+
     The salesperson may read the result, so no wording in it names or hints at target or walk-away, or
     says that theirs is the lowest price.
     """
     rows = _paperwork_rows(paperwork)
-    written = new_total if new_total is not None else quote_total(offer)
     quote = quote_lines(offer) if new_total is None and is_itemized(offer) else None
+    # The price the check starts from while no new one is on paper.
+    in_writing = quote_total(offer)
+    if quote is None and own_total is not None:
+        in_writing = own_total if in_writing is None else min(in_writing, own_total)
+    written = new_total if new_total is not None else in_writing
+    new_total_too_high = new_total is not None and own_total is not None and new_total > own_total + 0.005
     if new_total is None and quote is None and own_quote and written is not None:
         own = _paperwork_rows(own_quote)
         if all(line["amount"] is not None for line in own):
@@ -1332,7 +1424,7 @@ def visit_verdict(
     # What the paperwork rows add up to, which is all there is to go on when the quote has no lines.
     listed = round(sum(_signed(r["category"], r["amount"]) for r in rows if r["amount"] is not None), 2)
     adopted = None
-    if quote is None and every_line and written is not None and rows:
+    if quote is None and every_line and written is not None and rows and not new_total_too_high:
         if all(r["amount"] is not None for r in rows) and abs(listed - written) < ROUNDING_SLACK:
             adopted = [{k: r[k] for k in ("category", "label", "amount")} for r in rows]
             quote = adopted
@@ -1359,6 +1451,7 @@ def visit_verdict(
         if worse or unwanted:
             bad_rows.append(index)
     total = None if total is None else round(total, 2)
+    on_paper = total not in (quote_total(offer), in_writing)
     unchecked = sum(r["amount"] is None for r in rows)
     # Its lines came from the sheet itself, so they add up to a total but were never checked against a quote.
     new_sheet = new_total is None and offer is not None and NEW_SHEET_NOTE in (offer.get("notes") or "")
@@ -1380,7 +1473,9 @@ def visit_verdict(
         comparable_price -= _add_ons_in_price(offer, rows, pairs, quote)
     # A higher price would tell the salesperson that theirs is the lowest, so the page leaves it to
     # the limits window.
-    beat_on_screen = beat if can_show_beat(beat, comparable_price) else None
+    beat_on_screen = (
+        beat if can_show_beat(beat, comparable_price) and can_show_beat(beat, beat_limit) else None
+    )
     push_line = (
         words["push_no_rival"]
         if beat_on_screen is None
@@ -1395,7 +1490,7 @@ def visit_verdict(
             return "The other car has been sold, so there may be nothing to go back to if you leave."
         return "The other car has been sold."
 
-    def verdict(code: str, cls: str, word: str, why: str, line: str) -> dict:
+    def verdict(code: str, cls: str, word: str, why: str, line: str, unsettled: bool = False) -> dict:
         return {
             "code": code,
             "cls": cls,
@@ -1408,17 +1503,15 @@ def visit_verdict(
             "unchecked": unchecked,
             "itemized": quote is not None,
             "new_sheet": new_sheet,
-            "unsettled": bool(bad_rows) or over_total,
+            "unsettled": bool(bad_rows) or over_total or unsettled,
             "adopted": adopted,
             "total": total,
             "limits": {
                 "latest": latest_price,
-                "latest_kind": "spoken"
-                if spoken is not None
-                else "quoted"
-                if total == quote_total(offer)
-                else "paperwork",
+                "latest_kind": "spoken" if spoken is not None else "paperwork" if on_paper else "quoted",
+                "on_paper": on_paper,
                 "quote": quote_total(offer),
+                "own_total": own_total,
                 "target": target,
                 "beat": beat,
                 "walk_away": walk_away,
@@ -1426,12 +1519,22 @@ def visit_verdict(
             },
         }
 
+    def over_own_total(price: float, unsettled: bool) -> dict:
+        why = f"{dollars(price)} is above the {dollars(own_total)} they already wrote."
+        if unsettled and refused:
+            line = words["wont_match_own_total"].format(total=dollars(own_total))
+            return verdict("wont_fix", "leave", "LEAVE", why, line, unsettled=True)
+        line = words["over_own_total"].format(total=dollars(own_total))
+        return verdict("over_own_total", "counter", "DON'T SIGN", why, line, unsettled)
+
     # The first rule that applies wins: paper that must not be signed outranks anything about price.
     if (bad_rows or over_total) and refused:
         why = "They won't fix the paperwork."
         return verdict("wont_fix", "leave", "LEAVE", why, words["wont_fix"])
     if over_total:
-        compared = "the quote" if new_total is None else "their new price"
+        compared = "their new price"
+        if new_total is None:
+            compared = "the quote" if in_writing == quote_total(offer) else "the total they wrote"
         why = f"Their lines add up to {dollars(listed - written)} more than {compared}."
         line = words["over_total" if new_total is None else "over_new_total"]
         return verdict("over_total", "counter", "DON'T SIGN", why, line)
@@ -1452,6 +1555,8 @@ def visit_verdict(
             why, line = "There are add-ons on it.", words["add_ons"]
         return verdict("mismatch", "counter", "DON'T SIGN", why, line)
     if spoken is not None:
+        if own_total is not None and spoken > own_total + 0.005:
+            return over_own_total(spoken, unsettled=False)
         if beat is not None and spoken >= beat - 0.005:
             why = f"{dollars(spoken)} doesn't beat the other written price."
             return verdict("spoken_no_beat", "leave", "LEAVE", why, words["email_it"])
@@ -1461,6 +1566,8 @@ def visit_verdict(
     if written is None:
         why = "There is no written price from them yet."
         return verdict("no_quote", "", "GET IT IN WRITING", why, words["no_quote"])
+    if new_total_too_high:
+        return over_own_total(new_total, unsettled=True)
     if quote is None:
         if unchecked:
             why = f"{unchecked} {'line' if unchecked == 1 else 'lines'} left to check."
@@ -1478,6 +1585,8 @@ def visit_verdict(
         word = "CHECK EVERY LINE" if unchecked == len(quote) else "KEEP CHECKING"
         why = f"{unchecked} {'line' if unchecked == 1 else 'lines'} left to check."
         return verdict("unchecked", "", word, why, words["read"])
+    if own_total is not None and total > own_total + 0.005:
+        return over_own_total(total, unsettled=True)
     # Nothing lower to cite leaves the push to the buyer's own number.
     if beat_on_screen is not None:
         worth_pushing = total >= beat - 0.005
@@ -1570,6 +1679,7 @@ def visit_decision(ws: Workspace, dealer_id: str, request: dict, words: dict[str
 
     vehicle = visit_vehicle(state, dealer, offer) or {}
     rival = competing_prices(state["offers"], dealer_id, vehicle.get("id", ""))["without"]
+    own_total = own_total_for(state["offers"], offer, dealer_id, vehicle.get("id", ""))
     result = visit_verdict(
         offer,
         paperwork,
@@ -1585,6 +1695,8 @@ def visit_decision(ws: Workspace, dealer_id: str, request: dict, words: dict[str
         exclude_add_ons=state["config"]["preferences"].get("exclude_add_ons", "yes") == "yes",
         new_total=price("new_total"),
         beat_sold=bool(rival and rival["car_sold"]),
+        own_total=own_total["otd_number"] if own_total else None,
+        beat_limit=beat_limit(state["offers"], dealer_id, vehicle.get("id", "")),
     )
     if price("new_total") is not None and result["adopted"]:
         result["new_offer"] = offer_fields(result["adopted"])

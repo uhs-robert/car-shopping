@@ -339,11 +339,11 @@ def new_draft(
                     f"`carshop drafts set {existing['path']} status=sent`, then write the next"
                 )
             raise ValidationError([problem])
-    if current == 2 and context["step"] == "ask_itemized":
+    if current == 2 and context["step"] == "ask_itemized" and "their_otd" not in context["values"]:
         raise ValidationError(
             [
                 f"{dealer_id} has no itemized price without add-ons to "
-                "counter or confirm; ask for one first (--round 1 has the request)"
+                "counter or confirm, and no lower written total to itemize; ask for one first (--round 1 has the request)"
             ]
         )
     values = context["values"]

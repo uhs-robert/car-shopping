@@ -77,13 +77,13 @@ const words = () => brief.visit_lines;
 
 function fresh_quote(o) {
   const rows = o && o.itemized ? o.lines.map((l) => ({ category: l.category, label: l.label, quoted: l.amount, amount: null, extra: false })) : [];
-  return { total: o ? o.quote_total : null, rows, own_quote: null, every_line: false, spoken: null, pushed: false, refused: false };
+  return { total: o ? o.quote_total : null, lower_total: o?.lower_total?.otd ?? null, rows, own_quote: null, every_line: false, spoken: null, pushed: false, refused: false };
 }
 
 /* Stored ticks count only for lines the quote still has at the same amount. */
 function reconcile(o, stored) {
   const fresh = fresh_quote(o);
-  if (!stored || stored.total !== fresh.total) return fresh;
+  if (!stored || stored.total !== fresh.total || (stored.lower_total ?? null) !== fresh.lower_total) return fresh;
   if (stored.new_total || !o || !o.itemized) return stored;
   const before = stored.rows.filter((r) => !r.extra);
   for (const row of fresh.rows) {
@@ -243,6 +243,11 @@ function copied_html() {
 }
 
 const written_date = (iso) => (iso ? new Date(`${iso}T12:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "No date");
+/* The quote's lines still find added fees, but the total they wrote later is the most to sign. */
+function lower_total_card() {
+  const lower = offer()?.lower_total;
+  return lower ? tiles(card(`They wrote a lower total: ${money(lower.otd)}`, `${written_date(lower.date)}. Don't sign above it.`), "one") : "";
+}
 const refuse_tile = () => tile("refuse", "They won't fix it", "Time to leave");
 
 const vin_card = () => card("Same car?", offer()?.vin ? `VIN ends in ${offer().vin.slice(-6)}` : "Ask for the VIN");
@@ -257,19 +262,21 @@ function step_view() {
     const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}`;
     return [
       signal("ASK FOR THE PAPERWORK", "Don't talk price until you have it.", words().arrive),
-      tiles(vin_card() + card("Their quote", about)),
+      tiles(vin_card() + card("Their quote", `${o ? `${money(o.quote_total)}. ` : ""}${about}`)) + lower_total_card(),
       main_btn("go", "I have the paperwork", 1),
     ];
   }
   if (saved.step === 1) {
     if (copying_lines()) {
-      if (!is_unsettled()) return [v, copied_html(), main_btn("sheet", "Add a line", "line")];
+      // Copying the lines of a price that is too high settles nothing, so only another price does.
+      if (q.new_total && v.code === "over_own_total") return [v, tiles(refuse_tile(), "one") + lower_total_card(), main_btn("sheet", "They gave a new price", "price")];
+      if (!is_unsettled()) return [v, lower_total_card() + copied_html(), main_btn("sheet", "Add a line", "line")];
       return [v, tiles(refuse_tile() + tile("sheet", "Add a line", "One more from their sheet", "line")) + copied_html(), main_btn("fixed", "They fixed it")];
     }
-    if (is_unsettled()) return [v, tiles(refuse_tile() + tile("sheet", "Something else extra", "Add another charge", "extra")) + rows_html(), main_btn("fixed", "They fixed it")];
+    if (is_unsettled()) return [v, tiles(refuse_tile() + tile("sheet", "Something else extra", "Add another charge", "extra")) + lower_total_card() + rows_html(), main_btn("fixed", "They fixed it")];
     const left = lines_left();
-    const cards = rows_html() + tiles(tile("sheet", "Something extra on it?", "Fees or add-ons that aren't in the quote", "extra"), "one");
-    const settled = !left && !v.stale && !v.unchecked && !["every_line", "too_high", "spoken", "spoken_no_beat"].includes(v.code);
+    const cards = lower_total_card() + rows_html() + tiles(tile("sheet", "Something extra on it?", "Fees or add-ons that aren't in the quote", "extra"), "one");
+    const settled = !left && !v.stale && !v.unchecked && !["every_line", "too_high", "spoken", "spoken_no_beat", "over_own_total"].includes(v.code);
     // Lines copied off a new sheet have no earlier quote to match, only its total.
     const [word, why] = v.new_sheet ? ["EVERY LINE ADDS UP", `It adds up to their new total, ${money(v.total)}.`] : ["EVERY LINE MATCHES", `The total is ${money(v.total)}.`];
     const shown = settled ? signal(word, why, words().matches, "sign") : v;
@@ -314,9 +321,10 @@ function render() {
   const [s, cards, main] = step_view();
   const known = verdict.limits;
   const written = offer()?.quote_total ?? null;
-  const on_paper = quote().new_total || (known && known.quote !== null && verdict.total !== null && verdict.total !== known.quote);
-  const price_label = on_paper ? "On their paper" : "Their quote";
-  const price = quote().new_total || (on_paper ? verdict.total : written);
+  const lower = offer()?.lower_total?.otd ?? null;
+  const on_paper = quote().new_total || (known && known.on_paper);
+  const price_label = on_paper ? "On their paper" : lower !== null ? "Their lower total" : "Their quote";
+  const price = quote().new_total || (on_paper ? verdict.total : lower ?? written);
   // A price above theirs would show the salesperson that they are the lowest.
   const rival = brief.best_competing;
   const beat = known ? verdict.beat_on_screen : rival?.on_screen ? rival.otd : null;
@@ -360,6 +368,7 @@ function about_html() {
     ["VIN ends in", o?.vin?.slice(-6)],
     ["Written", o ? `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}` : "Nothing yet"],
     [o?.msrp_source === "sticker" ? "Sticker price" : "Quoted MSRP", o?.msrp ? money(Number(o.msrp)) : ""],
+    ["Lower total they wrote", o?.lower_total ? `${money(o.lower_total.otd)}, ${written_date(o.lower_total.date)}` : ""],
     ["Days on lot", o?.days_on_lot],
   ];
   const rows = facts.filter(([, value]) => value).map(([name, value]) => `<div class="row two_col"><span class="soft">${name}</span><b>${esc(value)}</b></div>`).join("");
@@ -420,6 +429,7 @@ function render_limits() {
   const how = { spoken: "only spoken", paperwork: "on their paperwork", quoted: "same as the quote" }[latest_kind];
   const change = latest === null || written === null ? "" : latest === written ? "in writing" : latest < written ? `${money(written - latest)} lower now` : `${money(latest - written)} higher now`;
   const row = (label, sub, value, cls = "", missing = "None") => `<div class="limit ${cls}"><div><b>${label}</b><span>${esc(sub)}</span></div><strong>${esc(value === null ? missing : money(value))}</strong></div>`;
+  const lower = offer()?.lower_total;
   limits_box.innerHTML = `<div class="limits_body"><h2>My limits</h2>
     ${sold_note ? `<p class="sold_note">${esc(sold_note)}</p>` : ""}
     ${row("Their latest price", verdict.stale ? unknown : latest === null ? "nothing yet" : how, latest, "latest", verdict.stale ? "..." : "None")}
@@ -427,6 +437,7 @@ function render_limits() {
     ${row("Price to beat", beat === null ? "no other written price" : gap(beat, "under it", "over it"), beat)}
     ${row("Leave above", walk_away === null ? "not set" : gap(walk_away, "of room left", "too high"), walk_away)}
     ${row("Their quote", written === null ? "nothing in writing" : change, written)}
+    ${lower ? row("Their lower total", lower.expired ? `expired ${written_date(lower.expiry)}` : "the most to sign", lower.otd) : ""}
     <button type="button" class="primary" data-a="hide_limits">Hide</button></div>`;
 }
 function show_limits() {
@@ -657,7 +668,7 @@ const ACTIONS = {
     q.every_line = false;
     store();
     const listed = q.rows.reduce((t, l) => t + (l.category === "incentive" ? -l.amount : l.amount), 0);
-    flash(result.unchecked ? result.why : `${money(Math.round(((q.new_total || q.total) - listed) * 100) / 100)} is still missing`);
+    flash(result.unchecked ? result.why : `${money(Math.round(((q.new_total || (q.lower_total ?? q.total)) - listed) * 100) / 100)} is still missing`);
   },
   /* They hand over a new sheet, so nothing read off the old one still counts. */
   fixed() {

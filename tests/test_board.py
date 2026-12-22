@@ -4,7 +4,7 @@ import io
 import unittest
 from contextlib import redirect_stdout
 
-from carshop import analysis, cli, export
+from carshop import analysis, cli, drafts, export
 from tests.test_rivals import ALPHA, BETA, GAMMA, TODAY, RivalTestCase
 
 VIN_A, VIN_B = "5XYEXAMPLE0000001", "5XYEXAMPLE0000002"
@@ -266,6 +266,165 @@ class NewerTotalTests(BoardTestCase):
         self.total(ALPHA, 30600, "dealer_financing", date="2027-03-05")
         self.total(ALPHA, 30700, vehicle="lx", date="2027-03-05")
         self.assertFalse(self.outdated())
+
+
+class OwnTotalTests(BoardTestCase):
+    """A dealer's own standing written total limits what they are asked to beat, confirm or honor."""
+
+    def setUp(self):
+        super().setUp()
+        self.itemized = self.offer(ALPHA, 31000, vin=VIN_A, date="2027-03-01")
+        self.rival = self.offer(BETA, 30000, date="2027-03-01")
+
+    def own(self, dealer=ALPHA):
+        step = self.step(dealer)
+        return step["kind"], [o["otd_number"] for o in step["cite"]], (step["own"] or {}).get("otd_number")
+
+    def shown_at_the_visit(self):
+        brief = export.visit_brief(self.ws, ALPHA, TODAY)
+        lower = next(o for o in brief["offers"] if o["id"] == brief["quote_id"])["lower_total"]
+        return brief["quote_id"], lower and lower["otd"]
+
+    def test_a_total_at_or_below_the_best_rival_is_itemized_instead_of_countered(self):
+        for otd in (29000, 30000):
+            with self.subTest(otd):
+                total = self.total(ALPHA, otd, vin=VIN_A, date="2027-03-05")
+                self.assertEqual(self.own(), ("ask_itemized", [], otd))
+                self.assertEqual(set(self.actions(ALPHA)), {"ask_itemized"})
+                text = self.actions(ALPHA)["ask_itemized"]["text"]
+                self.assertIn(f"${otd:,}.00", text)
+                self.assertNotIn("31,000", text)
+                self.ws.delete_row("offers", total["id"])
+
+    def test_a_total_above_the_rival_is_countered_and_never_cited_to_others(self):
+        self.total(ALPHA, 30500, vin=VIN_A, date="2027-03-05")
+        self.assertEqual(self.own(), ("counter", [30000], None))
+        self.offer(GAMMA, 33000)
+        self.ws.update_row("offers", self.rival["id"], {"otd": "32000"})
+        self.assertEqual(self.cited(GAMMA), [(31000.0, "without")])
+
+    def test_the_draft_asks_for_the_breakdown_and_names_no_other_price(self):
+        self.total(ALPHA, 29000, vin=VIN_A, date="2027-03-05")
+        context = self.context(ALPHA)
+        created = drafts.new_draft(self.ws, ALPHA, today=TODAY)
+        for text in (context["draft"], created["body"]):
+            self.assertIn("$29,000.00", text)
+            self.assertIn(VIN_A, text)
+            for hint in ("31,000", "30,000", "beat", "lowest", "{{"):
+                self.assertNotIn(hint, text)
+        self.assertEqual(context["cite"], [])
+
+    def test_round_four_holds_the_dealer_to_the_total(self):
+        self.total(ALPHA, 29000, vin=VIN_A, date="2027-03-05")
+        for method in ("cash", ""):
+            with self.subTest(method=method):
+                self.ws.update_row("offers", "o3", {"payment_method": method})
+                context = self.context(ALPHA, round_number=4)
+                self.assertEqual([c["otd"] for c in context["cite"]], [29000.0])
+                self.assertIn("$29,000.00", context["draft"])
+                self.assertNotIn("31,000", context["draft"])
+                self.assertNotIn("itemized", context["values"]["cited_offers"])
+                self.assertNotIn("( financing", context["draft"])
+
+    def test_prices_with_and_without_their_financing_stay_apart(self):
+        self.total(ALPHA, 29000, "dealer_financing", date="2027-03-05")
+        self.assertEqual(self.own()[:2], ("counter", [30000]))
+        self.assertEqual(self.shown_at_the_visit(), (self.itemized["id"], None))
+        self.offer(GAMMA, 29500, "dealer_financing", date="2027-03-01")
+        self.assertEqual(self.own()[:2], ("counter", [30000]))
+
+    def test_a_total_with_no_stated_condition_limits_both(self):
+        self.offer(ALPHA, 30900, "dealer_financing", vin=VIN_A, date="2027-03-01")
+        self.offer(GAMMA, 29500, "dealer_financing", date="2027-03-01")
+        self.assertEqual(self.own()[1], [30000, 29500])
+        self.total(ALPHA, 29200, "", vin=VIN_A, date="2027-03-05")
+        self.assertEqual(self.own(), ("ask_itemized", [], 29200))
+        self.assertIn("financing", self.actions(ALPHA)["ask_itemized"]["text"])
+
+    def test_a_total_replaces_the_question_about_a_higher_unclear_quote(self):
+        self.ws.update_row("offers", self.itemized["id"], {"payment_method": ""})
+        self.total(ALPHA, 29000, "", vin=VIN_A, date="2027-03-05")
+        self.assertEqual(self.own(), ("ask_itemized", [], 29000))
+        self.assertNotIn("31,000", str(self.actions(ALPHA)))
+        self.assertFalse([w for w in self.context(ALPHA)["warnings"] if "31,000" in w])
+
+    def test_only_a_standing_written_total_counts(self):
+        for kind in ("estimate", "advertised"):
+            offer = self.offer(ALPHA, 29000, otd_kind=kind, date="2027-03-05")
+            self.assertEqual(self.own()[:2], ("counter", [30000]), kind)
+            self.ws.delete_row("offers", offer["id"])
+        self.total(ALPHA, 29000, vin=VIN_A, date="2027-03-05")
+        self.total(ALPHA, 30800, vin=VIN_A, date="2027-03-06")
+        self.assertEqual(self.own()[:2], ("counter", [30000]))
+        self.assertEqual(self.shown_at_the_visit(), (self.itemized["id"], 30800))
+        self.offer(ALPHA, 30900, vin=VIN_A, date="2027-03-07")
+        self.assertEqual(self.shown_at_the_visit()[1], None)
+
+    def test_the_lower_of_two_apr_versions_counts(self):
+        self.ws.update_row("offers", self.itemized["id"], {"payment_method": "dealer_financing"})
+        self.ws.update_row("offers", self.rival["id"], {"payment_method": "dealer_financing"})
+        for apr, otd in (("4.9", 29000), ("1.9", 30500)):
+            self.total(ALPHA, otd, "dealer_financing", apr=apr, date="2027-03-05", round="2")
+        self.assertEqual(self.own(), ("ask_itemized", [], 29000))
+        self.assertEqual(self.shown_at_the_visit(), (self.itemized["id"], 29000))
+
+    def test_the_lowest_total_of_two_cars_of_one_model_counts(self):
+        self.offer(ALPHA, 31500, vin=VIN_B, date="2027-03-01")
+        self.total(ALPHA, 29000, vin=VIN_B, date="2027-03-05")
+        self.assertEqual(self.own(), ("ask_itemized", [], 29000))
+        self.assertIn(VIN_B, self.context(ALPHA)["draft"])
+
+    def test_a_total_with_no_vehicle_counts_unless_its_vin_is_another_model(self):
+        self.total(ALPHA, 29000, vehicle="", date="2027-03-05")
+        self.assertEqual(self.own(), ("ask_itemized", [], 29000))
+        self.assertIn("o3", self.actions(ALPHA)["ask_itemized"]["text"])
+        self.assertEqual(self.shown_at_the_visit(), (self.itemized["id"], 29000))
+        self.offer(ALPHA, 29900, vehicle="lx", vin=VIN_B, date="2027-03-01")
+        self.ws.update_row("offers", "o3", {"vin": VIN_B})
+        self.assertEqual(self.own()[:2], ("counter", [30000]))
+
+    def test_a_quote_with_no_vehicle_is_limited_by_every_total(self):
+        self.total(ALPHA, 29000, vehicle="lx", vin=VIN_B, date="2027-03-05")
+        self.assertEqual(self.shown_at_the_visit(), (self.itemized["id"], None))
+        self.ws.update_row("offers", self.itemized["id"], {"vehicle_id": ""})
+        self.assertEqual(self.shown_at_the_visit(), (self.itemized["id"], 29000))
+
+    def test_an_expired_total_still_counts_and_is_called_expired(self):
+        self.total(ALPHA, 29000, vin=VIN_A, date="2027-03-05", expiry="2027-03-08")
+        self.assertEqual(self.own(), ("ask_itemized", [], 29000))
+        self.assertIn("expired 2027-03-08", self.actions(ALPHA)["ask_itemized"]["text"])
+        for number in (2, 4):
+            warnings = self.context(ALPHA, round_number=number)["warnings"]
+            self.assertTrue(any("expired 2027-03-08" in w for w in warnings), number)
+        sheet = export.visit_brief(self.ws, ALPHA, TODAY)["cheatsheet"]
+        self.assertIn("2027-03-08", sheet["limits"]["expired_note"])
+
+    def test_a_dealer_with_only_a_total_is_asked_to_itemize_it(self):
+        self.total(GAMMA, 29500, date="2027-03-05", expiry="2027-03-08")
+        text = self.actions(GAMMA)["ask_itemized"]["text"]
+        self.assertIn("$29,500.00", text)
+        self.assertIn("expired 2027-03-08", text)
+        self.assertIn("$29,500.00", drafts.new_draft(self.ws, GAMMA, today=TODAY)["body"])
+
+    def test_a_held_dealer_with_a_lower_total_gets_no_message(self):
+        self.total(ALPHA, 29000, vin=VIN_A, date="2027-03-05")
+        self.ws.update_row("dealers", ALPHA, {"hold_until": "2027-03-20"})
+        self.assertEqual(self.actions(ALPHA), {})
+
+    def test_the_sheet_names_both_and_hides_a_rival_price_above_the_total(self):
+        self.ws.update_row("offers", self.itemized["id"], {"sale_price": "31000"})
+        self.total(ALPHA, 29000, vin=VIN_A, date="2027-03-05")
+        brief = export.visit_brief(self.ws, ALPHA, TODAY)
+        self.assertFalse(brief["best_competing"]["on_screen"])
+        text = export.render_brief_text(brief)
+        above_the_fold = text.split("fold back")[0]
+        for part in (
+            "Their quote: $31,000",
+            "Lower total they wrote: $29,000",
+            "The total is $29,000 or less",
+        ):
+            self.assertIn(part, above_the_fold)
+        self.assertNotIn("30,000", above_the_fold)
 
 
 class HoldTests(BoardTestCase):
