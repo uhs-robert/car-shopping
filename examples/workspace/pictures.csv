@@ -1,0 +1,9 @@
+id,vehicle_id,vin,view,file,source_url,credit,saved_on
+p1,,5XYEXAMPLE0000001,listing,p1.png,https://riverbend.example/inventory/0000001,Riverbend Kia,2026-12-18
+p2,,5XYEXAMPLE0000001,listing,p2.png,https://riverbend.example/inventory/0000001,Riverbend Kia,2026-12-18
+p3,,5XYEXAMPLE0000001,listing,p3.png,https://riverbend.example/inventory/0000001,Riverbend Kia,2026-12-18
+p4,,5NMEXAMPLE0000002,listing,p4.png,https://lakeside.example/inventory/0000002,Lakeside Hyundai,2026-12-18
+p5,sportage,,exterior,p5.png,https://kia.example/sportage,Kia,2026-12-14
+p6,sportage,,interior,p6.png,https://kia.example/sportage,Kia,2026-12-14
+p7,tucson,,exterior,p7.png,https://hyundai.example/tucson,Hyundai,2026-12-14
+p8,tucson,,interior,p8.png,https://hyundai.example/tucson,Hyundai,2026-12-14
