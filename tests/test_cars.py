@@ -179,7 +179,7 @@ class SpecTests(CarTestCase):
 
     def test_a_spec_added_to_the_list_needs_nothing_else(self):
         self.offer()
-        spec = {"key": "towing", "label": "Towing limit", "kind": "number", "unit": "lb", "level": "extra"}
+        spec = {"key": "towing", "label": "Towing limit", "kind": "number", "unit": "lb", "group": "size"}
         with unittest.mock.patch.dict(schema.SPECS, {"towing": spec}):
             self.ws.set_specs({"towing": "2,500 lb"}, "brochure", vehicle_id="suv")
             state = state_of(self.ws)
@@ -383,6 +383,11 @@ class ApiAndCliTests(CarTestCase):
 
 
 class SampleTests(unittest.TestCase):
+    def test_every_spec_has_a_group_the_pages_draw(self):
+        for key, spec in schema.SPECS.items():
+            with self.subTest(key):
+                self.assertIn(spec.get("group"), ("deciding", "performance", "size", "safety", "comfort"))
+
     def test_sample_cars_and_specs_are_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Workspace(Path(tmp) / "ws")

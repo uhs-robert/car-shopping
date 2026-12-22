@@ -7,10 +7,16 @@ const AVAILABILITY = {
 };
 const SOURCES = { sticker: "Window sticker", listing: "Dealer listing", brochure: "Maker's spec sheet", dealer: "The dealer", owner: "You" };
 const MAX_PICKS = 4;
+// In the order drawn. The first is the main table; the others fold and start open.
+const SPEC_GROUPS = {
+  deciding: "What decides it", performance: "Performance", size: "Size and practicality", safety: "Safety and ownership", comfort: "Comfort and tech",
+};
+// Compared even when nobody knows it, so the gap stays in sight.
+const ALWAYS_COMPARED = "zero_to_sixty";
 
 // Picks are tokens, "car-<VIN>" or "model-<encoded vehicle id>", so a comparison's address holds them.
 const picked = new Set();
-const open_folds = new Set();
+const open_folds = new Set(Object.keys(SPEC_GROUPS));
 let car_filter = "all";
 let show_same = false;
 
@@ -67,7 +73,7 @@ function star(car) {
   return `<button class="star ${on ? "on" : ""}" data-star="${esc(car.id)}" aria-label="Favorite" aria-pressed="${on}">${on ? "&#9733;" : "&#9734;"}</button>`;
 }
 const pick_box = (token, label) => `<input type="checkbox" data-pick="${esc(token)}" aria-label="Compare ${esc(label)}" ${picked.has(token) ? "checked" : ""}>`;
-const fold = (key, title, body) => `<details data-fold="${esc(key)}" ${open_folds.has(key) ? "open" : ""}><summary class="muted">${esc(title)}</summary>${body}</details>`;
+const fold = (key, title, body, cls = "", summary_cls = "muted") => `<details class="${cls}" data-fold="${esc(key)}" ${open_folds.has(key) ? "open" : ""}><summary class="${summary_cls}">${esc(title)}</summary>${body}</details>`;
 
 /* ---------- list ---------- */
 
@@ -141,7 +147,7 @@ function source_html(fact) {
 
 // `subject` is a car or a model; "car" decides which of the two a correction is saved on.
 function spec_table(subject, is_car) {
-  const table = (level) => `<table class="spec_table"><tbody>${state.spec_list.filter((s) => s.level === level).map((spec) => {
+  const table = (group) => `<table class="spec_table"><tbody>${state.spec_list.filter((s) => s.group === group).map((spec) => {
     const fact = subject.specs[spec.key];
     const model_varies = !is_car && fact.varies;
     let shown;
@@ -154,8 +160,8 @@ function spec_table(subject, is_car) {
     const fix = !is_car && spec.car_only ? "" : `<button data-fix="${esc(spec.key)}" data-on="${is_car ? "car" : "model"}" data-id="${esc(subject.id)}" aria-label="Correct ${esc(spec.label)}">Fix</button>`;
     return `<tr><td>${esc(spec.label)}</td><td>${shown}<div class="source">${source_html(fact)}</div></td><td class="fix">${fix}</td></tr>`;
   }).join("")}</tbody></table>`;
-  const extra = state.spec_list.some((s) => s.level !== "deciding");
-  return `<div class="card"><h2>What decides it</h2>${table("deciding")}${extra ? fold("extra", "Nice to know", table("extra")) : ""}</div>`;
+  const [[main_group, main_title], ...more] = Object.entries(SPEC_GROUPS);
+  return `<div><div class="card"><h2>${main_title}</h2>${table(main_group)}</div>${more.map(([group, title]) => fold(group, title, table(group), "card group_card", "")).join("")}</div>`;
 }
 
 function offers_on(ids) {
@@ -261,14 +267,14 @@ function compare_rows(subjects) {
   };
   const list = (rows) => (rows.length ? cell(items_html(rows), rows.join("\n").toLowerCase()) : blank(muted("Nothing written")));
   const notes = (s) => (s.is_car ? s : vehicle_notes(s.id));
-  const spec_row = (spec) => each(spec.label, (s) => {
+  const spec_row = (spec) => ({ always: spec.key === ALWAYS_COMPARED, ...each(spec.label, (s) => {
     const fact = s.specs[spec.key];
     if (fact.varies) return blank(muted("Varies between cars"));
     if (fact.value === null) return blank();
     const shown = spec_value(spec, fact);
     return cell(`${esc(shown)}<div class="source">${source_html(fact)}</div>`, shown.toLowerCase());
-  });
-  const specs = (level) => state.spec_list.filter((s) => s.level === level).map(spec_row);
+  }) });
+  const specs = ([group, title]) => [title, state.spec_list.filter((s) => s.group === group).map(spec_row)];
   return [
     ["Price", [
       each("Written out the door", (s) => quote(s.best_offer)),
@@ -293,8 +299,7 @@ function compare_rows(subjects) {
         return s.days_on_lot === "" ? blank() : cell(esc(s.days_on_lot), String(s.days_on_lot));
       }),
     ]],
-    ["What decides it", specs("deciding")],
-    ["Nice to know", specs("extra")],
+    ...Object.entries(SPEC_GROUPS).map(specs),
     ["What you think", [
       each("Pros", (s) => list(notes(s).pros)), each("Cons", (s) => list(notes(s).cons)),
       each("Test drive", (s) => (notes(s).drive_notes ? cell(esc(notes(s).drive_notes), notes(s).drive_notes) : blank(muted("Nothing written")))),
@@ -314,7 +319,7 @@ function compare_view(subjects) {
   let hidden = 0;
   const body = compare_rows(subjects).map(([group, rows]) => {
     const shown = rows.filter((row) => {
-      const hide = ["same", "nothing_known"].includes(row_kind(row));
+      const hide = !row.always && ["same", "nothing_known"].includes(row_kind(row));
       if (hide) hidden += 1;
       return show_same || !hide;
     });

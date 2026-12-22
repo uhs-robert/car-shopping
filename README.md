@@ -24,7 +24,7 @@ python -m carshop --workspace /tmp/demo dash
 
 Below, `carshop` stands for `python -m carshop` run from the repo root (or `bin/carshop`, if you put `bin/` on your PATH).
 
-The sample workspace is fictional. For a real purchase run `carshop init` with no `--sample`.
+The sample workspace is fictional, spec figures included: they are made up and say nothing about the real models. For a real purchase run `carshop init` with no `--sample`.
 
 ## Workspace and privacy
 
@@ -73,7 +73,8 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 The dashboard's Cars section lists every VIN found on an offer, plus any car you add, grouped by model. A car has its own page (prices, specs with their sources, offers, your notes and the dealer's listing link), and so does each model. Pick two to four cars or models to compare them side by side; rows that differ are shaded.
 
 - A fact nobody recorded reads Unknown, never "no" or zero. A car inherits its model's facts unless the model says they vary from car to car.
-- The specs compared are the list in `carshop/data/specs.json`; add an entry there to compare one more.
+- The specs compared are the list in `carshop/data/specs.json`; add an entry there to compare one more. Its `group` picks the block it is drawn in: `deciding`, `performance`, `size`, `safety` or `comfort`. The groups after the first can be folded away.
+- The comparison always shows 0-60 mph, even when nobody has recorded it.
 - A value you save with Fix is yours, and filling from a listing or sticker never overwrites it. Emptying it removes the value (a car then takes its model's again), and it can be filled in again.
 - Favorite and Rule out only organize the list. They never change which offer is best.
 - A sold car's written price stays the price to beat. The offers, overview, car page, `status`, `context` and the cheatsheet say so, and visit mode says it in the window that "Show" opens.

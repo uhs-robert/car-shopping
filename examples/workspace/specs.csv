@@ -31,3 +31,33 @@ s29,,5XYEXAMPLE0000001,odometer,12,listing,,2026-12-18
 s30,,5NMEXAMPLE0000002,drivetrain,FWD,listing,,2026-12-18
 s31,,5NMEXAMPLE0000002,exterior_color,Blue,listing,,2026-12-18
 s32,,5NMEXAMPLE0000002,odometer,8,listing,,2026-12-18
+s33,sportage,,horsepower,200,brochure,,2026-12-14
+s34,sportage,,torque,200,brochure,,2026-12-14
+s35,sportage,,rear_legroom,40,brochure,,2026-12-14
+s36,sportage,,length,180,brochure,,2026-12-14
+s37,sportage,,ground_clearance,8,brochure,,2026-12-14
+s38,sportage,,towing_limit,2000,brochure,,2026-12-14
+s39,sportage,,power_liftgate,varies,brochure,,2026-12-14
+s40,sportage,,spare_tire,Small spare,brochure,,2026-12-14
+s41,sportage,,government_stars,4,brochure,,2026-12-14
+s42,sportage,,iihs_award,Top Safety Pick,brochure,,2026-12-14
+s43,sportage,,warranty,5 years / 50000 miles,brochure,,2026-12-14
+s44,sportage,,fuel_tank,15,brochure,,2026-12-14
+s45,sportage,,ventilated_seats,no,brochure,,2026-12-14
+s46,sportage,,screen_size,12,brochure,,2026-12-14
+s47,sportage,,audio,varies,brochure,,2026-12-14
+s48,sportage,,head_up_display,no,brochure,,2026-12-14
+s49,tucson,,horsepower,190,brochure,,2026-12-14
+s50,tucson,,torque,190,brochure,,2026-12-14
+s51,tucson,,rear_legroom,40,brochure,,2026-12-14
+s52,tucson,,length,182,brochure,,2026-12-14
+s53,tucson,,ground_clearance,8,brochure,,2026-12-14
+s54,tucson,,towing_limit,2500,brochure,,2026-12-14
+s55,tucson,,power_liftgate,no,brochure,,2026-12-14
+s56,tucson,,government_stars,5,brochure,,2026-12-14
+s57,tucson,,warranty,5 years / 50000 miles,brochure,,2026-12-14
+s58,tucson,,fuel_tank,14,brochure,,2026-12-14
+s59,tucson,,screen_size,10,brochure,,2026-12-14
+s60,tucson,,audio,6 speakers,brochure,,2026-12-14
+s61,,5XYEXAMPLE0000001,power_liftgate,yes,sticker,,2026-12-18
+s62,,5XYEXAMPLE0000001,audio,Premium 8 speakers,sticker,,2026-12-18

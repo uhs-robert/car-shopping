@@ -30,6 +30,7 @@
 .spec_table .fix { white-space: nowrap; }
 .plain li, .name, .col { overflow-wrap: anywhere; }
 .card h2:first-child { margin-top: 0; }
+.group_card > summary { font-weight: 700; font-size: 1.05rem; cursor: pointer; min-height: 36px; }
 .spec_table td:first-child { color: var(--muted); width: 36%; }
 .spec_table tr:last-child td { border-bottom: 0; }
 .spec_table .source { color: var(--muted); font-size: .82rem; }
