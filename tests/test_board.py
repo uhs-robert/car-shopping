@@ -58,7 +58,9 @@ class RowTests(BoardTestCase):
         self.offer(BETA, 32000, "dealer_financing", apr="1.9", **same)
         self.offer(BETA, 31000, "dealer_financing", apr="5.9", **same)
         self.assertEqual([r["dealer_id"] for r in self.rows()], [BETA, ALPHA])
-        self.assertEqual([(q["otd"], q["apr"]) for q in self.cell("with")], [(31000, "5.90"), (32000, "1.90")])
+        self.assertEqual(
+            [(q["otd"], q["apr"]) for q in self.cell("with")], [(31000, "5.90"), (32000, "1.90")]
+        )
         self.assertEqual(self.rows()[0]["lines"][0]["to_target"]["amount"], 1000)
 
     def test_dealers_without_a_price_are_listed_once_and_replaced_quotes_go_to_history(self):
