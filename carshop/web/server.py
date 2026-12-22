@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from carshop import analysis, cars, draft, drafts, export, schema
+from carshop import analysis, cars, draft, drafts, export, pictures, schema
 from carshop.schema import TABLES, ValidationError
 from carshop.workspace import Workspace
 
@@ -31,6 +31,14 @@ ALLOWED_HOSTS_ENV = "CARSHOP_ALLOWED_HOSTS"
 WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 # The per-dealer pages (/visit/<dealer id>, /brief/<dealer id>) are static; the page reads the id from its URL.
 PAGES_BY_DEALER = {"visit": "visit.html", "brief": "brief.html"}
+PICTURE_CONTENT_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+PICTURE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Content-Security-Policy": "default-src 'none'",
+    # There is no validator, so every view fetches again and cannot show what a row used to name.
+    "Cache-Control": "no-cache",
+}
 
 
 @dataclass
@@ -166,6 +174,16 @@ def _static(path: str) -> Response:
     return Response(200, target.read_bytes(), content_type, {"Cache-Control": "no-cache"})
 
 
+def _picture(ws: Workspace, picture_id: str) -> Response:
+    """The request only picks a row; the path comes from the table, through pictures.stored_file."""
+    row = next((r for r in ws.read_table("pictures") if r["id"] == picture_id), None)
+    picture = pictures.read_picture(ws, row) if row else None
+    if picture is None:
+        return _error(404, "not found")
+    data, extension = picture
+    return Response(200, data, PICTURE_CONTENT_TYPES[extension], dict(PICTURE_HEADERS))
+
+
 def _route_api(ws: Workspace, method: str, parts: list[str], query: dict, body) -> Response:
     head = parts[0] if parts else ""
     if method == "GET":
@@ -282,6 +300,8 @@ def dispatch(
             parts = [p for p in path.split("/") if p]
             if len(parts) == 2 and parts[0] in PAGES_BY_DEALER:
                 return _static(PAGES_BY_DEALER[parts[0]])
+            if len(parts) == 2 and parts[0] == "pictures":
+                return _picture(ws, parts[1])
             return _static(path)
         parts = [p for p in path[len("/api/") :].split("/") if p]
         body = None

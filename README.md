@@ -88,7 +88,7 @@ Restart a running dashboard after upgrading: an older one drops the model notes 
 
 ## Pictures
 
-`carshop pictures add` copies a picture you have saved into the workspace and records which car or model it shows, its view, the page it came from and who to credit. A car (`--vin`) takes only `listing` pictures and a model (`--vehicle`) only `exterior` or `interior`, so a maker's photo is not filed as the actual car's. Every picture needs `--page`, `--credit` or both. The dashboard does not show pictures yet.
+`carshop pictures add` copies a picture you have saved into the workspace and records which car or model it shows, its view, the page it came from and who to credit. A car (`--vin`) takes only `listing` pictures and a model (`--vehicle`) only `exterior` or `interior`, so a maker's photo is not filed as the actual car's. Every picture needs `--page`, `--credit` or both. No dashboard page shows pictures yet.
 
 ```
 carshop pictures add --vin <vin> --file ~/Downloads/photo.jpg --view listing --page <listing url> --credit "Dealer name"
@@ -99,6 +99,7 @@ carshop pictures add --vin <vin> --file ~/Downloads/photo.jpg --view listing --p
 - `cars rename` moves a car's pictures, and a model with pictures cannot be deleted.
 - An interrupted add or remove can leave an unused file in `pictures/`; it does no harm.
 - A backup needs the `pictures/` folder as well as the CSV export.
+- A running dashboard serves a saved picture at `/pictures/<id>`, with the ids `pictures list` shows. A file that is missing, a symlink, over 5 MB or no longer a whole picture gets a 404.
 
 Restart a running dashboard after upgrading here too: an older one leaves `pictures.csv` untouched, but its export omits the table and it will delete a model that still has pictures.
 
