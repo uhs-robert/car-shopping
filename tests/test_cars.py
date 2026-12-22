@@ -155,7 +155,7 @@ class SpecTests(CarTestCase):
         self.assertEqual(record("4 of 5 stars", "sticker"), ("5 of 5 stars", "agency", 1))
         self.assertEqual(record("3 of 5 stars", "owner"), ("3 of 5 stars", "owner", 0))
 
-    def test_a_models_agency_rating_beats_all_but_the_owners_on_a_car(self):
+    def test_a_models_agency_rating_beats_a_cars_weaker_facts(self):
         self.offer()
         self.ws.set_specs({"government_stars": "5 of 5 stars"}, "agency", vehicle_id="suv")
 
@@ -166,6 +166,8 @@ class SpecTests(CarTestCase):
         for source in ("listing", "sticker"):
             self.ws.set_specs({"government_stars": "4 of 5 stars"}, source, vin=VIN)
             self.assertEqual(shown(), ("5 of 5 stars", "agency", True))
+        self.ws.set_specs({"government_stars": "2 of 5 stars"}, "agency", vin=VIN)
+        self.assertEqual(shown(), ("2 of 5 stars", "agency", False))
         self.ws.set_specs({"government_stars": "3 of 5 stars"}, "owner", vin=VIN)
         self.assertEqual(shown(), ("3 of 5 stars", "owner", False))
 

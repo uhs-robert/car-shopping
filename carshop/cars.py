@@ -145,13 +145,13 @@ def _model_spec(spec: dict, facts: dict) -> dict:
 def _car_spec(spec: dict, own: dict, model: dict) -> dict:
     """The car's own fact wins, else the model's, unless that one differs from car to car.
 
-    A model's agency rating also replaces a car's own fact that the owner did not enter.
+    A model's agency rating also replaces a car's own fact from a weaker source.
     """
     row = own.get(spec["key"])
     shared = model.get(spec["key"])
     if spec.get("car_only") or (shared and shared["value"] in ("", schema.VARIES)):
         shared = None
-    if row and row["value"] and (row["source"] == "owner" or not shared or shared["source"] != "agency"):
+    if row and row["value"] and (row["source"] in ("agency", "owner") or not shared or shared["source"] != "agency"):
         return _fact(row)
     return _fact(shared, from_model=True) if shared else _no_fact()
 
