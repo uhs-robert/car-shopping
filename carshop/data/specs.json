@@ -22,7 +22,7 @@
   {"key": "towing_limit", "label": "Towing limit", "kind": "number", "unit": "lb", "group": "size"},
   {"key": "power_liftgate", "label": "Power liftgate", "kind": "yesno", "group": "size"},
   {"key": "spare_tire", "label": "Spare tire", "kind": "choice", "choices": ["Full-size spare", "Small spare", "Repair kit", "Run-flat tires", "None"], "group": "size"},
-  {"key": "government_stars", "label": "Government crash rating", "kind": "number", "unit": "of 5 stars", "group": "safety"},
+  {"key": "government_stars", "label": "Government crash rating", "kind": "choice", "choices": ["1 of 5 stars", "2 of 5 stars", "3 of 5 stars", "4 of 5 stars", "5 of 5 stars", "Not rated"], "group": "safety"},
   {"key": "iihs_award", "label": "IIHS crash rating", "kind": "choice", "choices": ["Top Safety Pick+", "Top Safety Pick", "No award"], "group": "safety"},
   {"key": "warranty", "label": "Warranty", "kind": "text", "group": "safety"},
   {"key": "fuel_tank", "label": "Fuel tank", "kind": "number", "unit": "gal", "group": "safety"},
