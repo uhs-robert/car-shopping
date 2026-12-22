@@ -225,6 +225,42 @@ class NewerTotalTests(BoardTestCase):
         self.total(ALPHA, 30500, date="2027-03-05")
         self.assertIn("Sportage EX", self.actions(ALPHA)["ask_itemized"]["text"])
 
+    def quote_at_the_visit(self):
+        return export.visit_brief(self.ws, ALPHA, TODAY)["quote_id"]
+
+    def test_the_visit_uses_the_total_that_still_stands(self):
+        self.total(ALPHA, 30500, date="2027-03-05")
+        for method, vin in (("cash", ""), ("", "")):
+            with self.subTest(method=method, vin=vin):
+                lower = self.total(ALPHA, 29000, method, date="2027-03-06", vin=vin)
+                self.ws.update_row("offers", self.itemized["id"], {"vin": VIN_A})
+                self.assertEqual(self.quote_at_the_visit(), lower["id"])
+                self.ws.delete_row("offers", lower["id"])
+
+    def test_a_replaced_total_is_history_not_a_price(self):
+        higher = self.total(ALPHA, 30500, date="2027-03-05")
+        self.total(ALPHA, 29000, "", date="2027-03-06")
+        self.assertEqual(self.prices(), [30000])
+        self.assertTrue(self.cell()[0]["outdated"])
+        self.assertEqual(self.prices("unconfirmed"), [29000])
+        self.assertIn(higher["id"], self.state()["board"]["history"])
+
+    def test_a_total_replaced_by_a_quote_on_the_other_condition_is_dropped(self):
+        financed = self.offer(GAMMA, 30000, "dealer_financing", date="2027-03-01")
+        higher = self.total(GAMMA, 30500, "", date="2027-03-05")
+        self.offer(GAMMA, 31000, "cash", date="2027-03-06")
+        row = next(r for r in self.rows() if r["dealer_id"] == GAMMA)
+        self.assertEqual(row["price"], 31000)
+        self.assertIn(higher["id"], self.state()["board"]["history"])
+        self.assertTrue(next(o for o in self.state()["offers"] if o["id"] == financed["id"])["superseded"])
+        self.assertNotIn("no longer cited", str(self.actions(GAMMA)))
+
+    def test_a_quote_for_another_car_does_not_cover_an_outdated_one(self):
+        self.offer(GAMMA, 30000, vin=VIN_A, date="2027-03-01")
+        self.offer(GAMMA, 30100, vin=VIN_B, date="2027-03-01")
+        self.total(GAMMA, 30500, vin=VIN_A, date="2027-03-05")
+        self.assertIn("no longer cited", self.actions(GAMMA)["ask_itemized"]["text"])
+
     def test_an_earlier_total_or_one_on_other_terms_changes_nothing(self):
         self.total(ALPHA, 30500, date="2027-02-01")
         self.total(ALPHA, 30600, "dealer_financing", date="2027-03-05")

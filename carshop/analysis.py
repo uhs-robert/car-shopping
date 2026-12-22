@@ -241,6 +241,14 @@ def _offered_together(one: dict, other: dict) -> bool:
     )
 
 
+def _same_car(one: dict, other: dict) -> bool:
+    """Whether two quotes may be about one car: a blank vehicle or VIN may be any."""
+    cars = car_id(one["vin"]), car_id(other["vin"])
+    vehicles = one["vehicle_id"], other["vehicle_id"]
+    same_model = not all(vehicles) or vehicles[0] == vehicles[1] or (all(cars) and cars[0] == cars[1])
+    return bool(same_model and (not all(cars) or cars[0] == cars[1]))
+
+
 def _replaces(new: dict, old: dict) -> bool:
     """Whether a dealer's later itemized quote takes the place of an earlier one. Quotes for two known
     VINs both stand, and so do a price with and a price without financing. A quote that leaves out its
@@ -635,16 +643,19 @@ def derive_actions(
         may_write = not dealer_owes or opens_round_two or reminder_due
         listed_before = len(actions)
         held = on_hold(dealer, today)
-        # Cars whose raised price has no itemized quote on the same terms left to work from.
+        # Cars whose raised price has a written total standing but no itemized quote on the same terms.
+        # A raise that a later itemized quote replaced leaves no total to ask about.
         unquoted = list(
             dict.fromkeys(
                 o["vehicle_id"]
                 for o in analyzed
                 if o["dealer_id"] == did
                 and o["outdated_by"]
+                and any(_is_written_total(t) and _same_car(t, o) for t in offers)
                 and not any(
                     _is_itemized_total(s)
                     and (s["vehicle_id"], s["financing"]) == (o["vehicle_id"], o["financing"])
+                    and _same_car(s, o)
                     for s in offers
                 )
             )
@@ -667,8 +678,8 @@ def derive_actions(
                 car = vehicle_name(vehicles.get(vehicle_id, {"id": vehicle_id})) or "car"
                 add(
                     "ask_itemized",
-                    f"Their newer total on the {car} is higher than their itemized price, which is no "
-                    "longer cited. Ask for the new total itemized.",
+                    f"A newer, higher total on the {car} means their itemized price is no longer cited. "
+                    "Ask for their latest total itemized.",
                 )
         for step in steps:
             car = vehicle_name(vehicles.get(step["vehicle_id"], {"id": step["vehicle_id"]}))
@@ -967,12 +978,8 @@ def offer_board(
     lowest price first. `unpriced` is the dealers with no price and every standing offer with no
     total; `history` is the replaced offers shown in neither place.
     """
-    outdating = {o["outdated_by"] for o in analyzed} - {""}
-    shown = [
-        o
-        for o in analyzed
-        if o["otd_number"] is not None and (not o["superseded"] or o["outdated_by"] or o["id"] in outdating)
-    ]
+    # An outdated itemized quote stays beside what took its place; any other replaced one is history.
+    shown = [o for o in analyzed if o["otd_number"] is not None and (not o["superseded"] or o["outdated_by"])]
 
     def vehicle_order(vehicle_id: str) -> tuple:
         rank = to_number(vehicles.get(vehicle_id, {}).get("rank"))
@@ -1174,7 +1181,7 @@ def is_written_quote(offer: dict) -> bool:
 
 def default_quote(offers: list[dict]) -> dict | None:
     """The offer a visit is checked against: the latest itemized one, else the latest written one.
-    Of a choice of APRs, the cheapest. An itemized one outdated by a higher total gives way to it."""
+    Of a choice of APRs, the cheapest. An outdated itemized one gives way to a quote that stands."""
     written = [o for o in offers if is_written_quote(o)]
     pool = [o for o in written if o.get("otd_kind") == "itemized"] or written
     # The order current_offers uses, so a visit is never checked against a quote that was replaced.
@@ -1188,6 +1195,15 @@ def default_quote(offers: list[dict]) -> dict | None:
     standing = [o for o in choices if not o["superseded"]]
     if standing:
         return min(standing, key=quote_total)
+    # The latest quote standing on the same terms, else on the same car, else on any.
+    standing = _in_log_order([o for o in written if not o["superseded"]], "date", "round")
+    for pool in (
+        [o for o in standing if _replaces(o, latest)],
+        [o for o in standing if _same_car(o, latest)],
+        standing,
+    ):
+        if pool:
+            return pool[-1]
     return next((o for o in written if o["id"] == latest["outdated_by"]), latest)
 
 

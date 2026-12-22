@@ -125,17 +125,19 @@ function quote_html(quote, index) {
   const offer = by_id(state.offers, quote.id);
   const car = offer.car_id && car_of(offer.car_id);
   const vin = car ? `<a class="vin" href="${car_href(car.id)}">${esc(quote.vin_label)}</a>` : esc(quote.vin_label);
+  // An outdated price is never drawn as the main one, even when nothing else is left in its column.
+  const under = index > 0 || quote.outdated;
   const beside = [
     quote.apr ? `${esc(quote.apr)}% APR` : "",
-    index ? esc(quote.solid) : "",
-    index && quote.expiry ? esc(`${quote.expired ? "expired" : "expires"} ${short_date(quote.expiry)}`) : "",
+    under ? esc(quote.solid) : "",
+    under && quote.expiry ? esc(`${quote.expired ? "expired" : "expires"} ${short_date(quote.expiry)}`) : "",
   ].filter(Boolean).join(", ");
   const tags = [
     quote.not_itemized ? '<span class="tag warn">not itemized</span>' : "",
     quote.add_ons ? `<span class="tag warn">add-ons ${money(quote.add_ons)}</span>` : "",
     quote.car_sold ? '<span class="tag bad">car sold</span>' : "",
   ].join("");
-  return `<div class="quote${index ? " under" : ""}${quote.outdated ? " outdated" : ""}">
+  return `<div class="quote${under ? " under" : ""}${quote.outdated ? " outdated" : ""}">
     <div>${price_button(quote.id, money(quote.otd))} <span class="small muted">${beside}</span></div>
     <div class="small muted">${vin}</div>${tags ? `<div>${tags}</div>` : ""}${quote.note ? `<div class="small muted">${esc(quote.note)}</div>` : ""}</div>`;
 }
