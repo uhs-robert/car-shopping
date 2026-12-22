@@ -208,9 +208,9 @@
         "Email or phone, they already gave a total without that mark: I have your total, so you don't need the other quote. If you can go lower, please email me the new one.",
         "Email or phone, the dealer with the lowest price: I'm not going to get into other quotes or where anyone stands. Right now I only need you to confirm yours.",
         "Email or phone, \"I need the VIN\": That would show which dealer it is, and I never say that. What total can you do on one of yours?",
-        "Email or phone, \"We'll beat any price\", when you hold a lower one: Great. It's [best written number] out the door on a [vehicle], [with / without] financing through the dealer. What's your itemized total for one VIN, by email?",
-        "Email or phone, \"We'll beat any price\", when you hold none: Great. Then please email me your lowest itemized out-the-door total for one VIN.",
-        "Email or phone, a price-match policy: Please email me the policy and the itemized total I'd pay under it for one VIN."
+        "Email, \"We'll beat any price\" or a price-match policy, when you hold a lower price and have sent them the numbers: Good to know you'll beat a written price. You already have the car and the total to beat, so please send me the itemized out-the-door total you'd sell at by [date], marked 'subject to seeing the competing quote'. If yours is the total I choose, I'll show you a copy with the dealer's name covered before I sign. If it doesn't check out, you're not held to your price.",
+        "Phone, the same, when you hold a lower price: Good to know. It's [best written number] out the door on a [vehicle], [with / without] financing through the dealer. Please email me your itemized total by [date], marked 'subject to seeing the competing quote'. If yours is the total I choose, I'll show you a copy with the dealer's name covered before I sign.",
+        "Email or phone, the same, when you hold no lower price: Good to know. Then please email me your lowest itemized out-the-door total for one VIN."
       ]
     }
   ],

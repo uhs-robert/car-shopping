@@ -51,7 +51,7 @@ The exact replies, for email and phone, are in `carshop/data/tactics.json` (the 
 | gave no itemized price | the request for one | `context <dealer id> --round 1` |
 | dodges, or says "come in and we'll work it out" | the next step on the card: two tries, then the manager, then only the round 3 request | card "Dodging the price" |
 | demands the quote, its VIN, or proof for a manager | the next step below | card "Show me the quote" |
-| says "we'll beat any price" or cites a price-match policy | the number if you hold a lower one, and a request for their total | card "Show me the quote" |
+| says "we'll beat any price" or cites a price-match policy | if you hold a lower price: the numbers, then the request for a marked total by a date the buyer chooses; if not: the plain request for their lowest total | card "Show me the quote" |
 
 **"Show me the quote."** One step at a time, and only as far as needed:
 
