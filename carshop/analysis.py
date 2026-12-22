@@ -21,7 +21,7 @@ CITABLE_NONE = "none"  # estimates, advertised prices and unclear financing are 
 FINANCING_BY_METHOD = {"cash": "without", "outside_loan": "without", "dealer_financing": "with"}
 FINANCING_PHRASES = {
     "without": "without a financing condition",
-    "with": "only with financing through the dealer",
+    "with": "only with financing through the dealer who quoted it",
 }
 
 # A dealer who owes an answer is left to chase the buyer until a due date is this close.
@@ -314,9 +314,10 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
     return {**step, "kind": "confirm_quote" if quote else "ask_itemized", "own": quote}
 
 
-def _known_when_sent(offer: dict, sent_at: int, messages: list[dict]) -> bool:
+def _known_when_sent(offer: dict, sent_at: int, messages: list[dict], if_unsure: bool = False) -> bool:
     """Whether the buyer already had `offer` when message number `sent_at` went out. Dates decide;
-    on one day, or without a date, the order of the log does."""
+    on one day, or without a date, the order of the log does. `if_unsure` is the answer when the log
+    cannot tell; callers pick the one that keeps a counter listed, since one missed is not seen."""
     sent = messages[sent_at]
     if offer["date"] and sent["date"] and offer["date"] != sent["date"]:
         return offer["date"] < sent["date"]
@@ -324,9 +325,14 @@ def _known_when_sent(offer: dict, sent_at: int, messages: list[dict]) -> bool:
         i for i, m in enumerate(messages) if m["dealer_id"] == offer["dealer_id"] and m["direction"] == "in"
     ]
     same_mail = [i for i in replies if offer["mail_id"] and messages[i]["mail_id"] == offer["mail_id"]]
-    # Of several replies that day the last is taken: a counter listed twice is seen, one missed is not.
     arrived = same_mail or [i for i in replies if messages[i]["date"] == offer["date"]]
-    return not arrived or arrived[-1] < sent_at
+    if not arrived and not offer["date"]:
+        arrived = replies
+    if arrived and arrived[-1] < sent_at:
+        return True
+    if arrived and arrived[0] > sent_at:
+        return False
+    return if_unsure
 
 
 def _cars_named(message: dict, vehicles: dict[str, dict]) -> set[str]:
@@ -398,9 +404,14 @@ def price_steps(
 
 
 def _step_when_sent(
-    analyzed: list[dict], messages: list[dict], sent_at: int, dealer_id: str, vehicle_id: str
+    analyzed: list[dict],
+    messages: list[dict],
+    sent_at: int,
+    dealer_id: str,
+    vehicle_id: str,
+    if_unsure: bool = False,
 ) -> dict:
-    known = [o for o in analyzed if _known_when_sent(o, sent_at, messages)]
+    known = [o for o in analyzed if _known_when_sent(o, sent_at, messages, if_unsure)]
     return price_step(known, dealer_id, vehicle_id)
 
 
@@ -499,7 +510,9 @@ def derive_actions(
         since = waiting.get(did, {}).get("since", "")
         dealer_owes = waiting.get(did, {}).get("owes") == "dealer"
         reminder_due = dealer_owes and bool(close_date) and since != today.isoformat()
-        may_write = not dealer_owes or reminder_due
+        # Round 3 opens with its own request, so only round 2 needs this for its first message.
+        opens_round_two = current == 2 and not out_now
+        may_write = not dealer_owes or opens_round_two or reminder_due
         listed_before = len(actions)
 
         def add(kind: str, text: str, round_number: int = current, did=did) -> None:
@@ -593,7 +606,8 @@ def _was_missed(analyzed: list[dict], messages: list[dict], dealer_id: str, vehi
     after their final request is a result of that round, not a counter somebody forgot."""
     for index, m in enumerate(messages):
         if m["dealer_id"] == dealer_id and m["direction"] == "out" and m["round"] in ("3", "4"):
-            return _step_when_sent(analyzed, messages, index, dealer_id, vehicle_id)["kind"] == "counter"
+            step = _step_when_sent(analyzed, messages, index, dealer_id, vehicle_id, if_unsure=True)
+            return step["kind"] == "counter"
     return True
 
 
@@ -984,7 +998,7 @@ def visit_verdict(
     latest_price = spoken if spoken is not None else total
     comparable_price = latest_price
     if latest_price is not None and exclude_add_ons:
-        comparable_price -= _add_ons_in_price(offer if new_total is None else None, rows, pairs, quote)
+        comparable_price -= _add_ons_in_price(offer, rows, pairs, quote)
     # A higher price would tell the salesperson that theirs is the lowest, so the page leaves it to
     # the limits window.
     beat_on_screen = beat if can_show_beat(beat, comparable_price) else None
@@ -1085,13 +1099,16 @@ def visit_verdict(
         word = "CHECK EVERY LINE" if unchecked == len(quote) else "KEEP CHECKING"
         why = f"{unchecked} {'line' if unchecked == 1 else 'lines'} left to check."
         return verdict("unchecked", "", word, why, words["read"])
-    if beat is not None:
+    # Nothing lower to cite leaves the push to the buyer's own number.
+    if beat_on_screen is not None:
         worth_pushing = total >= beat - 0.005
     else:
         worth_pushing = target is None or total > target + 0.005
     if worth_pushing and not pushed:
         if beat is None:
             why = "No other written price yet."
+        elif beat_on_screen is None:
+            why = "Say my own number once."
         elif total - beat < 0.005:
             why = "The other written price is the same."
         else:

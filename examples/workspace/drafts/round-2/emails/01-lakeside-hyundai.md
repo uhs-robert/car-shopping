@@ -15,7 +15,7 @@ status: approved
 
 Hi Jo,
 
-Thanks for sending your numbers. I'm holding a written, itemized out-the-door offer of $31,990.00 on a 2027 Hyundai Tucson SEL, and that price doesn't depend on financing through the dealer. Can you beat that?
+Thanks for sending your numbers. I'm holding a written, itemized out-the-door offer of $31,990.00 on a 2027 Hyundai Tucson SEL, and that price doesn't depend on financing through the dealer who quoted it. Can you beat that?
 
 If so, please send me the itemized out-the-door total for a specific VIN (before any down payment or trade), both with and without any rebate that depends on financing through you. Typed in the email or as a PDF is fine.
 
