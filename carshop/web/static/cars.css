@@ -67,6 +67,20 @@ main.with_tray { padding-bottom: 7rem; }
 .cmp tr.differs td:not(:first-child):not(.no_value) { background: #fff8e6; }
 .cmp tr.differs td:first-child { box-shadow: inset 4px 0 0 #d99a1c; color: var(--ink); font-weight: 600; }
 .cmp_hint { display: none; }
+/* The car table's columns only fit a wide window, so it turns into cards well before the other
+   "stack" tables, held to the width they have at the phone breakpoint. */
+@media (max-width: 1099px) {
+  .car_table { max-width: 616px; background: none; }
+  .car_table thead { display: none; }
+  .car_table, .car_table tbody, .car_table tr, .car_table td { display: block; }
+  .car_table tr { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin-bottom: .6rem; padding: .4rem .6rem; position: relative; }
+  .car_table td { border: 0; padding: .15rem 0; }
+  .car_table td[data-label] { display: flex; justify-content: space-between; gap: 1rem; text-align: right; clear: both; }
+  .car_table td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left; flex: none; }
+  .car_table td.pick { position: absolute; top: .2rem; right: .3rem; width: auto; }
+  .car_table td.name { padding-right: 6rem; min-height: 76px; }
+  .car_table td.thumb { float: left; margin: .2rem .6rem .3rem 0; }
+}
 @media (max-width: 640px) {
   .topbar nav { flex-wrap: nowrap; overflow-x: auto; }
   .topbar { flex-wrap: nowrap; }
@@ -84,10 +98,6 @@ main.with_tray { padding-bottom: 7rem; }
   .stack td { border: 0; padding: .15rem 0; }
   .stack td[data-label] { display: flex; justify-content: space-between; gap: 1rem; text-align: right; }
   .stack td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left; flex: none; }
-  .stack td.pick { position: absolute; top: .2rem; right: .3rem; width: auto; }
-  .stack td.name { padding-right: 6rem; min-height: 76px; }
-  .stack td.thumb { float: left; margin: .2rem .6rem .3rem 0; }
-  .stack td[data-label] { clear: both; }
   .gallery.lead, .gallery.pair, .gallery.rest { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .gallery.lead > :first-child { grid-column: 1 / -1; }
   .star, .fix button { min-height: 44px; min-width: 44px; }
