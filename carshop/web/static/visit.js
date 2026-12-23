@@ -243,10 +243,11 @@ function copied_html() {
 }
 
 const written_date = (iso) => (iso ? new Date(`${iso}T12:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "No date");
+const mid_sentence = (words) => words.charAt(0).toLowerCase() + words.slice(1);
 /* The quote's lines still find added fees, but the total they wrote later is the most to sign. */
 function lower_total_card() {
   const lower = offer()?.lower_total;
-  return lower ? tiles(card(`They wrote a lower total: ${money(lower.otd)}`, `${written_date(lower.date)}. Don't sign above it.`), "one") : "";
+  return lower ? tiles(card(`They wrote a lower total: ${money(lower.otd)}`, `${written_date(lower.date)}, ${mid_sentence(lower.financing_words)}. Don't sign above it.`), "one") : "";
 }
 const paper_above_total = () => verdict.code === "over_own_total" && quote().spoken === null;
 const not_saved_card = () => (paper_above_total() ? tiles(card("Not saved as their new quote", "See My limits."), "one") : "");
@@ -268,7 +269,7 @@ function step_view() {
   const unsettled = is_unsettled() ? `${v.why} Not settled yet.` : "";
   if (saved.step === 0) {
     const o = offer();
-    const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}`;
+    const about = !o ? "None yet" : `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}. ${o.financing_words}`;
     return [
       signal("ASK FOR THE PAPERWORK", "Don't talk price until you have it.", words().arrive),
       tiles(vin_card() + card("Their quote", `${o ? `${money(o.quote_total)}. ` : ""}${about}`)) + lower_total_card(),
@@ -325,6 +326,8 @@ function leave_by() {
   return at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
 }
 
+const financing_note = (words) => (words ? `<small>${esc(words)}</small>` : "");
+
 function render() {
   if (!verdict) return;
   const [s, cards, main] = step_view();
@@ -337,11 +340,12 @@ function render() {
   // A price above theirs would show the salesperson that they are the lowest.
   const rival = brief.best_competing;
   const beat = known ? verdict.beat_on_screen : rival?.on_screen ? rival.otd : null;
+  const price_words = price === null ? "" : on_paper ? brief.new_price_words : (lower !== null ? offer().lower_total : offer()).financing_words;
   const beat_text = beat !== null ? money(beat) : (known ? known.beat !== null : rival) ? "See limits" : "None yet";
   app.innerHTML = `<header class="top"><span>Leave by <b>${esc(leave_by())}</b></span>${btn("sheet", "More", "", "more")}</header>
     <div class="nums">
-      <div><small>${price_label}</small><b>${price === null ? "None yet" : esc(money(price))}</b></div>
-      <div><small>Price to beat</small><b>${esc(beat_text)}</b></div>
+      <div><small>${price_label}</small><b>${price === null ? "None yet" : esc(money(price))}</b>${financing_note(price_words)}</div>
+      <div><small>Price to beat</small><b>${esc(beat_text)}</b>${financing_note(beat === null ? "" : brief.rival_words)}</div>
       ${btn("limits", `<small>${known?.sold_note || paper_above_total() ? "My limits &bull; note" : "My limits"}</small><b>Show</b>`)}
     </div>
     <main>
@@ -376,11 +380,12 @@ function about_html() {
     ["Car", vehicle ? [vehicle.year, vehicle.make, vehicle.model, vehicle.trim].filter(Boolean).join(" ") : ""],
     ["VIN ends in", o?.vin?.slice(-6)],
     ["Written", o ? `${written_date(o.date)}, ${o.itemized ? "every line" : "total only"}` : "Nothing yet"],
+    ["Financing", o?.financing_words],
     [o?.msrp_source === "sticker" ? "Sticker price" : "Quoted MSRP", o?.msrp ? money(Number(o.msrp)) : ""],
-    ["Lower total they wrote", o?.lower_total ? `${money(o.lower_total.otd)}, ${written_date(o.lower_total.date)}` : ""],
+    ["Lower total they wrote", o?.lower_total ? `${money(o.lower_total.otd)}, ${written_date(o.lower_total.date)}, ${mid_sentence(o.lower_total.financing_words)}` : ""],
     ["Days on lot", o?.days_on_lot],
   ];
-  const rows = facts.filter(([, value]) => value).map(([name, value]) => `<div class="row two_col"><span class="soft">${name}</span><b>${esc(value)}</b></div>`).join("");
+  const rows = facts.filter(([, value]) => value).map(([name, value]) => `<div class="row fact"><span class="soft">${name}</span><b>${esc(value)}</b></div>`).join("");
   const warning = o?.msrp_note ? `<p>${esc(o.msrp_note)}</p>` : "";
   const others = written_quotes().length > 1;
   return `<div class="rows">${rows}</div>${warning}${others ? btn("sheet", "Check a different quote from this dealer", "", "quotes") : ""}`;
@@ -408,7 +413,7 @@ const SHEETS = {
     ${brief.incentives.map((i) => btn("incentive", `<b>${esc(INCENTIVE_WORDS[i.name] || i.name)}</b><span>${i.offered ? "They offered it" : i.asked ? "Asked" : "Not asked"}</span>`, "spread", i.name)).join("")}`),
   scripts: () => panel("Phone call scripts", brief.phone_scripts.map(script_html).join("")),
   quote: () => panel("About this quote", about_html()),
-  quotes: () => panel("Which quote?", written_quotes().map((o) => btn("pick", `<b>${esc(money(o.quote_total))}</b><span>${esc(written_date(o.date))}, ${o.itemized ? "every line" : "total only"}</span>`, `spread ${o.id === offer_id() ? "on" : ""}`, o.id)).join("")),
+  quotes: () => panel("Which quote?", written_quotes().map((o) => btn("pick", `<b>${esc(money(o.quote_total))}</b><span>${esc(written_date(o.date))}, ${o.itemized ? "every line" : "total only"}<br>${esc(o.financing_words)}</span>`, `spread ${o.id === offer_id() ? "on" : ""}`, o.id)).join("")),
   more: () => {
     const d = brief.dealer;
     const call = d.phone ? link(`tel:${d.phone.replace(/[^\d+]/g, "")}`, `Call ${esc(d.contacts || d.name)}`) : "";
@@ -431,23 +436,26 @@ const close_sheet = () => show_sheet(null);
 
 /* While the server has not answered, the latest price on hand may be the one before. */
 function render_limits() {
-  const { latest_kind, quote: written, target, beat, walk_away, sold_note } = verdict.limits;
+  const { latest_kind, quote: written, target, beat, financed_beat, financed_beat_sold, walk_away, sold_note } = verdict.limits;
   const latest = verdict.stale ? null : verdict.limits.latest;
   const unknown = verdict.code === "error" ? "not checked" : "checking";
   const gap = (limit, under, over) => (latest === null || limit === null ? "" : latest <= limit ? `${money(limit - latest)} ${under}` : `${money(latest - limit)} ${over}`);
   const how = { spoken: "only spoken", paperwork: "on their paperwork", quoted: "same as the quote" }[latest_kind];
   const change = latest === null || written === null ? "" : latest === written ? "in writing" : latest < written ? `${money(written - latest)} lower now` : `${money(latest - written)} higher now`;
   const row = (label, sub, value, cls = "", missing = "None") => `<div class="limit ${cls}"><div><b>${label}</b><span>${esc(sub)}</span></div><strong>${esc(value === null ? missing : money(value))}</strong></div>`;
+  const sentences = (...parts) => parts.filter(Boolean).join(". ");
+  const no_beat = financed_beat === null ? "no other written price" : "no price without financing";
   const lower = offer()?.lower_total;
   limits_box.innerHTML = `<div class="limits_body"><h2>My limits</h2>
     ${sold_note ? `<p class="sold_note">${esc(sold_note)}</p>` : ""}
     ${accept_note() ? `<p class="sold_note">${esc(accept_note())}</p>` : ""}
     ${row("Their latest price", verdict.stale ? unknown : latest === null ? "nothing yet" : how, latest, "latest", verdict.stale ? "..." : "None")}
     ${row("My target", target === null ? "not set" : gap(target, "under it", "over it"), target)}
-    ${row("Price to beat", beat === null ? "no other written price" : gap(beat, "under it", "over it"), beat)}
+    ${row("Price to beat", beat === null ? no_beat : sentences(gap(beat, "under it", "over it"), brief.rival_words), beat)}
+    ${financed_beat === null ? "" : row("Lowest with financing", sentences(gap(financed_beat, "under it", "over it"), financed_beat_sold ? "That car is sold" : ""), financed_beat)}
     ${row("Leave above", walk_away === null ? "not set" : gap(walk_away, "of room left", "too high"), walk_away)}
-    ${row("Their quote", written === null ? "nothing in writing" : change, written)}
-    ${lower ? row("Their lower total", lower.expired ? `expired ${written_date(lower.expiry)}` : "the most to sign", lower.otd) : ""}
+    ${row("Their quote", written === null ? "nothing in writing" : sentences(change, offer().financing_words), written)}
+    ${lower ? row("Their lower total", sentences(lower.expired ? `expired ${written_date(lower.expiry)}` : "the most to sign", lower.financing_words), lower.otd) : ""}
     <button type="button" class="primary" data-a="hide_limits">Hide</button></div>`;
 }
 function show_limits() {

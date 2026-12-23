@@ -23,6 +23,12 @@ FINANCING_PHRASES = {
     "without": "without a financing condition",
     "with": "only with financing through the dealer who quoted it",
 }
+# Read by the salesperson, so "their" is always the dealer being visited, never a rival.
+VISIT_FINANCING_WORDS = {
+    "without": "Without their financing",
+    "with": "With their financing",
+    "": "Financing not said",
+}
 
 # A dealer who owes an answer is left to chase the buyer until a due date is this close.
 REMIND_WITHIN_DAYS = 3
@@ -459,19 +465,33 @@ def _lowest_by_condition(own: list[dict]) -> tuple[float | None, float | None]:
 
 
 def beat_limit(analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle_id: str) -> float | None:
-    """The dealer's own written total that a rival's price without financing must not be above to be
-    shown to them, or None. A total that needs their financing counts only when no price of theirs
-    does without it, the rule `price_step` cites by. When `quote` names no vehicle, the totals that
-    limit it count beside those on `vehicle_id`, which is then only a guess."""
-    totals = own_totals(analyzed, dealer_id, vehicle_id)
-    itemized = _own_itemized(analyzed, dealer_id, vehicle_id)
+    """The dealer's own written price, itemized or not, that a rival's price without financing must not
+    be above to be shown to them, or None. One that needs their financing counts only when no price of
+    theirs does without it, the rule `price_step` cites by. When `quote` names no vehicle, it and the
+    totals that limit it count beside the prices on `vehicle_id`, which is then only a guess."""
+    own = _own_itemized(analyzed, dealer_id, vehicle_id) + own_totals(analyzed, dealer_id, vehicle_id)
     if not (quote and quote["vehicle_id"]):
-        totals += _totals_for_quote(analyzed, quote, dealer_id, vehicle_id)
-        itemized += [quote] if quote and _is_itemized_total(quote) else []
-    without, financed = _lowest_by_condition(totals)
-    if without is not None:
-        return without
-    return financed if _lowest_by_condition(itemized)[0] is None else None
+        own += _totals_for_quote(analyzed, quote, dealer_id, vehicle_id)
+        own += [quote] if quote and _is_itemized_total(quote) else []
+    without, financed = _lowest_by_condition(own)
+    return financed if without is None else without
+
+
+def _lowest_written_for(analyzed: list[dict], quote: dict | None, vehicle_id: str) -> float | None:
+    """What a visit on `quote` starts from: the quote without unwanted add-ons, or the lower total the
+    dealer wrote on the same terms."""
+    if quote is None:
+        return None
+    total = own_total_for(analyzed, quote, quote["dealer_id"], vehicle_id)
+    return min(comparable_total(quote), total["otd_number"] if total else math.inf)
+
+
+def financed_rival(analyzed: list[dict], quote: dict | None, dealer_id: str, vehicle_id: str) -> dict | None:
+    """The other dealers' lowest price that needs financing, when it is below what this dealer wrote.
+    For the buyer's limits only: no verdict uses it and the salesperson never sees it."""
+    rival = competing_prices(analyzed, dealer_id, vehicle_id)["with"]
+    written = _lowest_written_for(analyzed, quote, vehicle_id)
+    return rival if rival and (written is None or rival["otd_number"] < written) else None
 
 
 def _totals_to_itemize(quotes: list[dict], totals: list[dict]) -> list[dict]:
@@ -1792,7 +1812,28 @@ def is_written_quote(offer: dict) -> bool:
 
 
 def default_quote(offers: list[dict]) -> dict | None:
-    """The offer a visit is checked against: the latest itemized one, else the latest written one.
+    """The offer a visit is checked against. When the dealer has a price with and a price without their
+    financing standing for one car, that is the lower, and of two equal ones the one without."""
+    latest = _latest_quote(offers)
+    if latest is None or latest["superseded"] or not latest["financing"]:
+        return latest
+    other = _latest_quote(
+        [
+            o
+            for o in offers
+            if not o["superseded"]
+            and o["financing"] not in ("", latest["financing"])
+            and _same_car(o, latest)
+        ]
+    )
+    return min(
+        [latest, other] if other else [latest],
+        key=lambda o: (_lowest_written_for(offers, o, o["vehicle_id"]), o["financing"] == "with"),
+    )
+
+
+def _latest_quote(offers: list[dict]) -> dict | None:
+    """The latest itemized quote, else the latest written one.
     Of a choice of APRs, the cheapest. An outdated itemized one gives way to a quote that stands."""
     written = [o for o in offers if is_written_quote(o)]
     pool = [o for o in written if o.get("otd_kind") == "itemized"] or written
@@ -2250,6 +2291,9 @@ def visit_decision(ws: Workspace, dealer_id: str, request: dict, words: dict[str
         own_total=own_total["otd_number"] if own_total else None,
         beat_limit=beat_limit(state["offers"], offer, dealer_id, vehicle.get("id", "")),
     )
+    financed = financed_rival(state["offers"], offer, dealer_id, vehicle.get("id", ""))
+    result["limits"]["financed_beat"] = financed["otd_number"] if financed else None
+    result["limits"]["financed_beat_sold"] = bool(financed and financed["car_sold"])
     result["limits"]["own_total_expired"] = own_total["expiry"] if own_total and own_total["expired"] else ""
     if price("new_total") is not None and result["adopted"]:
         result["new_offer"] = offer_fields(result["adopted"])

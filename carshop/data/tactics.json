@@ -454,7 +454,7 @@
     "read": "Give me a minute to read this.",
     "matches": "Thanks. I'd like to drive the car next.",
     "drive": "I'd like to drive this exact car.",
-    "push": "I have a written price of {beat} on the same model and trim. Can you beat it today?",
+    "push": "I have a written price of {beat} on the same model and trim, with no financing needed. Can you beat it today?",
     "push_no_rival": "If you can do $______ in total, I'll sign today. If not, the price on paper stands.",
     "every_line": "Please show me every line, with its price.",
     "over_total": "This is more than your quote. Please fix it.",

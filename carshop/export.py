@@ -13,6 +13,13 @@ from carshop import analysis
 from carshop.schema import TABLES
 from carshop.workspace import Workspace
 
+RIVAL_FINANCING_WORDS = "No financing needed"
+SIGN_IF_FINANCING = {
+    "with": "It still needs their financing, as quoted",
+    "without": "It doesn't need their financing",
+    "": "I asked whether it needs their financing",
+}
+
 TACTICS_FILE = Path(__file__).resolve().parent / "data" / "tactics.json"
 
 
@@ -57,8 +64,10 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
     """Everything needed to print or show one dealer visit.
 
     Keys: dealer, vehicles (with target/walk-away), offers (this dealer's, analyzed, each with its
-    lines, itemized, quote_total, is_written_quote and lower_total {otd, date, expiry, expired} or None,
-    the lowest total they wrote for less on the same terms), quote_id (the written quote to check against, or ""),
+    lines, itemized, quote_total, is_written_quote, financing_words and lower_total {otd, date, expiry,
+    expired, financing_words} or None, the lowest total they wrote for less on the same terms),
+    quote_id (the written quote to check against, or ""), new_price_words and rival_words (what to say
+    about financing beside a price new on their paper and beside a price to beat that is shown),
     best_competing {otd, vehicle_id, citable, sold, on_screen} or None (the lowest price on the same car
     that needs no financing; on_screen is false when it is above a price of their own, add-ons taken off), incentives (checklist), messages,
     trade {best, net_cost_best_offer}, tactics, phone_scripts, visit_lines, visit_replies,
@@ -75,7 +84,12 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
         quoted = analysis.quote_total(offer)
         if total is None or quoted is None or total["otd_number"] >= quoted:
             return None
-        return {"otd": total["otd_number"], **{k: total[k] for k in ("date", "expiry", "expired")}}
+        return {
+            "otd": total["otd_number"],
+            "financing": total["financing"],
+            "financing_words": analysis.VISIT_FINANCING_WORDS[total["financing"]],
+            **{k: total[k] for k in ("date", "expiry", "expired")},
+        }
 
     offers = [
         {
@@ -84,6 +98,7 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
             "itemized": analysis.is_itemized(o),
             "quote_total": analysis.quote_total(o),
             "is_written_quote": analysis.is_written_quote(o),
+            "financing_words": analysis.VISIT_FINANCING_WORDS[o["financing"]],
             "lower_total": lower_total(o),
         }
         for o in state["offers"]
@@ -99,6 +114,7 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
     on_screen = bool(rival) and all(
         analysis.can_show_beat(rival["otd_number"], own) for own in (analysis.comparable_total(quote), limit)
     )
+    financed = analysis.financed_rival(state["offers"], quote, dealer_id, vehicle_id)
     data = load_tactics_data()
     return {
         "today": state["today"],
@@ -106,6 +122,8 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
         "vehicles": vehicles,
         "offers": offers,
         "quote_id": quote["id"] if quote else "",
+        "new_price_words": analysis.VISIT_FINANCING_WORDS[""],
+        "rival_words": RIVAL_FINANCING_WORDS,
         "best_competing": (
             {
                 "otd": rival["otd_number"],
@@ -132,6 +150,7 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
             data,
             beat_on_screen=on_screen,
             beat_sold=bool(rival and rival["car_sold"]),
+            financed_rival=financed,
         ),
     }
 
@@ -144,6 +163,7 @@ def build_cheatsheet(
     data: dict,
     beat_on_screen: bool = False,
     beat_sold: bool = False,
+    financed_rival: dict | None = None,
 ) -> dict:
     """The one-page desk sheet as ready-made text, so paper and terminal say the same thing.
 
@@ -180,6 +200,8 @@ def build_cheatsheet(
     shown_beat = beat if beat_on_screen else None
     lower_total = (quote or {}).get("lower_total")
     lower = analysis.dollars(lower_total["otd"]) if lower_total else ""
+    price_to_sign = lower_total or quote
+    financed_beat = money(financed_rival["otd_number"], "") if financed_rival else ""
     beats = (
         "The price is on paper"
         if shown_beat is None
@@ -191,8 +213,11 @@ def build_cheatsheet(
         "car": " ".join(str(vehicle[k]) for k in ("year", "model", "trim") if vehicle.get(k)),
         "vin_end": vin[-6:],
         "quote": money(total, "None yet"),
+        "quote_financing": quote["financing_words"] if quote else "",
         "lower_total": lower,
+        "lower_total_financing": lower_total["financing_words"] if lower_total else "",
         "beat": money(shown_beat, "None yet" if beat is None else "See my limits"),
+        "beat_financing": "" if shown_beat is None else RIVAL_FINANCING_WORDS,
         "lines": lines,
         "total": money(total, ""),
         "steps": [
@@ -212,6 +237,7 @@ def build_cheatsheet(
             "Every line matches, or is lower" if lower else "Every line matches",
             *([f"The total is {lower} or less"] if lower else []),
             beats,
+            SIGN_IF_FINANCING[price_to_sign["financing"] if price_to_sign else ""],
             "No extras",
         ],
         "leave_if": f"{', '.join(refusals)}, or the total is over my limit.",
@@ -221,6 +247,9 @@ def build_cheatsheet(
             "target": money(target, "not set"),
             "walk_away": money(walk_away, "not set"),
             "beat": "" if beat == shown_beat else money(beat, ""),
+            "beat_financing": "" if beat == shown_beat else RIVAL_FINANCING_WORDS,
+            "financed_beat": financed_beat,
+            "financed_beat_sold": bool(financed_rival and financed_rival["car_sold"]),
             "expired_note": f"Their {lower} total expired {lower_total['expiry']}."
             if lower_total and lower_total["expired"]
             else "",
@@ -233,14 +262,21 @@ def build_cheatsheet(
 def render_brief_text(brief: dict) -> str:
     """The cheatsheet as plain text for the terminal."""
     sheet = brief["cheatsheet"]
+
+    def with_words(price: str, words: str) -> str:
+        return f"{price} ({words[0].lower()}{words[1:]})" if words else price
+
+    quote = with_words(sheet["quote"], sheet["quote_financing"])
+    beat = with_words(sheet["beat"], sheet["beat_financing"])
+    lower_total = with_words(sheet["lower_total"], sheet["lower_total_financing"])
     car = sheet["car"] + (f", VIN ends {sheet['vin_end']}" if sheet["vin_end"] else "")
     lines = [
         f"VISIT BRIEF: {sheet['dealer']} ({brief['today']})",
         car,
         "Leave by ______",
         "",
-        f"Their quote: {sheet['quote']}    Price to beat: {sheet['beat']}    Their new price: ______",
-        *([f"Lower total they wrote: {sheet['lower_total']}"] if sheet["lower_total"] else []),
+        f"Their quote: {quote}    Price to beat: {beat}    Their new price: ______",
+        *([f"Lower total they wrote: {lower_total}"] if sheet["lower_total"] else []),
     ]
     for number, step in enumerate(sheet["steps"], 1):
         lines += ["", f"{number}. {step['title']}", f"   {step['say']}"]
@@ -251,7 +287,7 @@ def render_brief_text(brief: dict) -> str:
             if sheet["total"]:
                 lines.append(f"     Total: {sheet['total']}  ______")
             if sheet["lower_total"]:
-                lines.append(f"     Lower total they wrote: {sheet['lower_total']}")
+                lines.append(f"     Lower total they wrote: {lower_total}")
     lines += ["", "If they say..."]
     for reply in sheet["replies"]:
         lines += [f'  "{reply["they"]}"', f"     {reply['say']}"]
@@ -265,7 +301,16 @@ def render_brief_text(brief: dict) -> str:
         "---- fold back at the desk: my limits ----",
         limits["note"],
         f"Target {limits['target']}    Leave above {limits['walk_away']}"
-        + (f"    Price to beat {limits['beat']}" if limits["beat"] else ""),
+        + (
+            f"    Price to beat {with_words(limits['beat'], limits['beat_financing'])}"
+            if limits["beat"]
+            else ""
+        )
+        + (
+            f"    Lowest with financing {with_words(limits['financed_beat'], 'sold' * limits['financed_beat_sold'])}"
+            if limits["financed_beat"]
+            else ""
+        ),
         *([limits["expired_note"]] if limits["expired_note"] else []),
         *([limits["sold_note"]] if limits["sold_note"] else []),
     ]
