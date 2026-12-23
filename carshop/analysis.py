@@ -2184,7 +2184,10 @@ def visit_verdict(
     if beat_on_screen is not None:
         worth_pushing = total >= beat - 0.005
     else:
-        worth_pushing = target is None or total > target + 0.005
+        # A lower price kept off the screen is still worth a push, or a price within target would go
+        # straight to LEAVE below.
+        hidden_beat_is_as_low = beat is not None and total >= beat - 0.005
+        worth_pushing = target is None or total > target + 0.005 or hidden_beat_is_as_low
     if worth_pushing and not pushed:
         if beat is None:
             why = "No other written price yet."
