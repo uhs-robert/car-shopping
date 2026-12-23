@@ -10,6 +10,10 @@ current_vehicle = "2021 Hyundai Elantra"
 payment_methods = ["cash", "outside_loan", "dealer_financing"]
 exclude_add_ons = "yes"
 
+[payment_plan]
+down_payment = "12000"
+payoff_months = 24
+
 [rounds]
 current = 2
 due_1 = "2026-12-12"

@@ -781,10 +781,10 @@ document.addEventListener("keydown", (e) => {
 
 (async () => {
   try {
-    const [loaded, state] = await Promise.all([api("GET", `/brief/${encodeURIComponent(dealer_id)}`), api("GET", "/state")]);
-    brief = loaded;
-    round = state.round.current;
-    current_vehicle = state.config.buyer?.current_vehicle || "";
+    // Only the brief: the state holds the buyer's private payment plan.
+    brief = await api("GET", `/brief/${encodeURIComponent(dealer_id)}`);
+    round = brief.round;
+    current_vehicle = brief.current_vehicle;
     document.title = `Visit: ${brief.dealer.name}`;
     load_saved();
     forget_verdict();

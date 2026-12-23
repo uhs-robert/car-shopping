@@ -61,6 +61,94 @@ class ValidationTests(unittest.TestCase):
         )
 
 
+class LoanTermsTests(unittest.TestCase):
+    PLAN = {"down_payment": "12000", "payoff_months": 24}
+
+    def terms(self, plan=None, **offer):
+        offer = {"otd": "31000", "apr": "7", "term_months": "60", **offer}
+        return analysis.loan_terms(offer, self.PLAN if plan is None else plan)
+
+    def estimate(self, plan=None, **offer):
+        return self.terms(plan, **offer)["estimate"]
+
+    def test_interest_and_real_total_under_the_plan(self):
+        estimate = self.estimate()
+        self.assertEqual(
+            (estimate["borrowed"], estimate["payoff_month"], estimate["interest"], estimate["real_total"]),
+            (19000, 24, 2214, 33214),
+        )
+
+    def test_the_minimum_raises_what_is_borrowed_but_never_above_the_total(self):
+        self.assertEqual(self.estimate(min_financed="25000")["borrowed"], 25000)
+        self.assertEqual(self.estimate(min_financed="5000")["borrowed"], 19000)
+        over = self.estimate(min_financed="40000")
+        self.assertEqual((over["borrowed"], over["min_above_total"]), (31000, True))
+
+    def test_the_payoff_month_waits_for_the_dealer_and_stops_at_the_term(self):
+        self.assertEqual(self.estimate(payoff_after_months="36")["payoff_month"], 36)
+        self.assertEqual(self.estimate(payoff_after_months="6")["payoff_month"], 24)
+        self.assertEqual(self.estimate(payoff_after_months="90")["payoff_month"], 60)
+        self.assertEqual(self.estimate({**self.PLAN, "payoff_months": 90})["payoff_month"], 60)
+
+    def test_recorded_zeroes_are_answers(self):
+        free = self.estimate(apr="0")
+        self.assertEqual((free["interest"], free["real_total"]), (0, 31000))
+        self.assertEqual(self.estimate({"down_payment": "0", "payoff_months": 24})["borrowed"], 31000)
+        self.assertEqual(self.estimate({**self.PLAN, "payoff_months": 0})["interest"], 0)
+        self.assertEqual(self.terms(min_financed="0", payoff_after_months="0")["not_confirmed"], [])
+
+    def test_a_down_payment_at_or_above_the_total_borrows_only_the_minimum(self):
+        for down in ("31000", "35000"):
+            with self.subTest(down):
+                plan = {**self.PLAN, "down_payment": down}
+                self.assertEqual((self.estimate(plan)["borrowed"], self.estimate(plan)["interest"]), (0, 0))
+                self.assertEqual(self.estimate(plan, min_financed="15000")["interest"], 1748)
+
+    def test_no_estimate_without_apr_length_total_and_both_settings(self):
+        for offer in ({"apr": ""}, {"term_months": ""}, {"term_months": "0"}, {"otd": ""}):
+            with self.subTest(offer):
+                self.assertIsNone(self.estimate(**offer))
+        for missing in ("down_payment", "payoff_months"):
+            with self.subTest(missing):
+                self.assertIsNone(self.estimate({**self.PLAN, missing: ""}))
+
+    def test_words(self):
+        def words(plan=None, **offer):
+            return " ".join(analysis.loan_sentences(self.terms(plan, **offer)))
+
+        self.assertEqual(
+            words(),
+            "7% for 60 months. Interest about $2,214 if paid off after 24 months, "
+            "real total about $33,214. Not confirmed: minimum financed, early payoff.",
+        )
+        self.assertEqual(
+            words({}, apr="", term_months="", min_financed="15000", payoff_after_months="1"),
+            "APR and length not recorded, $15,000 minimum financed, early payoff after 1 month.",
+        )
+        self.assertEqual(
+            words({}, apr="", min_financed="0", payoff_after_months="0"),
+            "APR not recorded, 60 months, no minimum financed, early payoff any time.",
+        )
+        self.assertIn("7%, length not recorded.", words(term_months=""))
+        self.assertIn("if paid off right away", words({**self.PLAN, "payoff_months": 0}))
+        self.assertIn("$0 with nothing to borrow", words({**self.PLAN, "down_payment": "31000"}))
+        self.assertIn("only the total is counted", words(min_financed="40000"))
+        self.assertIn("Early payoff fee not included.", words(prepayment_penalty="yes"))
+        self.assertNotIn("fee not included", words({}, prepayment_penalty="yes"))
+
+    def test_negative_figures_are_refused(self):
+        for name in ("min_financed", "payoff_after_months"):
+            with self.subTest(name), self.assertRaises(ValidationError):
+                schema.validate_row("offers", {"id": "x", "dealer_id": "d", name: "-1"}, {"d"}, set())
+        for key in ("down_payment", "payoff_months"):
+            with self.subTest(key):
+                with self.assertRaises(ValidationError):
+                    schema.validate_config_value("payment_plan", key, "-1")
+                self.assertEqual(schema.validate_config_value("payment_plan", key, ""), "")
+        self.assertEqual(schema.validate_config_value("payment_plan", "down_payment", "$12,000"), "12000")
+        self.assertEqual(schema.validate_config_value("payment_plan", "payoff_months", "24"), 24)
+
+
 class StorageTests(unittest.TestCase):
     def test_toml_round_trip_with_tricky_strings(self):
         data = {

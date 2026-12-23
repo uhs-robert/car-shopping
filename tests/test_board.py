@@ -652,10 +652,39 @@ class HoldTests(BoardTestCase):
         self.assertEqual(self.state()["holds"], [{"dealer_id": ALPHA, "until": "2099-01-31"}])
 
 
+class LoanTests(BoardTestCase):
+    SENTENCE = "Interest about $2,097 if paid off after 24 months, real total about $32,097."
+
+    def setUp(self):
+        super().setUp()
+        self.offer(ALPHA, 30000, "dealer_financing", apr="7", term_months="60")
+        self.offer(ALPHA, 31000, "cash")
+
+    def test_only_the_price_with_their_financing_shows_a_loan(self):
+        self.ws.set_setting("payment_plan.down_payment", "12000")
+        self.ws.set_setting("payment_plan.payoff_months", "24")
+        self.assertEqual(self.cell("with")[0]["loan_sentences"][1], self.SENTENCE)
+        self.assertEqual(self.cell("without")[0]["loan_sentences"], [])
+        status = self.output("status")
+        self.assertEqual(status.count("7% for 60 months."), 1)
+        self.assertIn(self.SENTENCE, status)
+
+    def test_without_the_settings_the_terms_still_show(self):
+        terms = ["7% for 60 months.", "Not confirmed: minimum financed, early payoff."]
+        self.assertEqual(self.cell("with")[0]["loan_sentences"], terms)
+        self.assertIn(" ".join(terms), self.output("status"))
+
+
 class OlderWorkspaceTests(BoardTestCase):
     def test_files_without_the_new_columns_load_and_gain_them_on_save(self):
         self.offer(ALPHA, 31000)
-        for table, column in (("offers", "expiry"), ("dealers", "hold_until")):
+        columns = (
+            ("offers", "expiry"),
+            ("offers", "min_financed"),
+            ("offers", "payoff_after_months"),
+            ("dealers", "hold_until"),
+        )
+        for table, column in columns:
             path = self.ws.table_path(table)
             header, *rows = path.read_text(encoding="utf-8").splitlines()
             at = header.split(",").index(column)

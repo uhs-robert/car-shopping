@@ -116,6 +116,14 @@ class WriteEndpointTests(ApiTestCase):
         self.assertEqual(config["buyer"]["first_name"], "Zed")
         self.assertEqual(config["rounds"]["current"], 3)
 
+    def test_the_payment_plan_is_saved_and_read_back(self):
+        plan = {"payment_plan.down_payment": "12,000", "payment_plan.payoff_months": "24"}
+        self.assertEqual(self.call("PUT", "/api/config", plan)[0].status, 200)
+        _, state = self.call("GET", "/api/state")
+        self.assertEqual(state["config"]["payment_plan"], {"down_payment": "12000", "payoff_months": 24})
+        _, schema_payload = self.call("GET", "/api/schema")
+        self.assertIn("payment_plan", schema_payload["config"])
+
     def test_writes_require_json_and_valid_json(self):
         plain = server.dispatch(self.ws, "POST", "/api/tasks", b'{"title": "x"}', "text/plain")
         self.assertEqual(plain.status, 415)
