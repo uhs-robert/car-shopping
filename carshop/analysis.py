@@ -1395,15 +1395,28 @@ def _kept_out_reasons(offer: dict) -> list[str]:
 
 
 def _lowest_per_dealer(quotes: list[dict]) -> list[dict]:
-    """Each dealer's lowest quote, lowest first. Of equal totals the one with less against it, then the
-    itemized one, stands for the dealer."""
+    """Each dealer's lowest quote, lowest first. Of equal totals the itemized one stands for the
+    dealer."""
     lowest = {}
-    for offer in sorted(
-        quotes,
-        key=lambda o: (o["otd_number"], len(_kept_out_reasons(o)), not _is_itemized_total(o)),
-    ):
+    for offer in sorted(quotes, key=lambda o: (o["otd_number"], not _is_itemized_total(o))):
         lowest.setdefault(offer["dealer_id"], offer)
     return list(lowest.values())
+
+
+def _worth_naming(kept_out: list[dict]) -> list[dict]:
+    """The quotes kept out of one list, without those that a lower one of the same dealer covers: one
+    held back for nothing more. One that states no financing is on both lists, so only another such
+    quote covers it."""
+    named = []
+    for offer in sorted(kept_out, key=lambda o: (o["otd_number"], len(_kept_out_reasons(o)))):
+        if not any(
+            lower["dealer_id"] == offer["dealer_id"]
+            and lower["financing"] == offer["financing"]
+            and set(_kept_out_reasons(lower)) <= set(_kept_out_reasons(offer))
+            for lower in named
+        ):
+            named.append(offer)
+    return named
 
 
 def _place(total: float, rivals: list[dict]) -> int:
@@ -1419,7 +1432,7 @@ def _deal_entry(offer: dict, ranked: list[dict], today: date, payment_plan: dict
     if estimate:
         real = {
             "total": estimate["real_total"],
-            "estimate": bool(terms["not_confirmed"]),
+            "unconfirmed": bool(terms["not_confirmed"]),
             "fee_not_included": estimate["fee_not_included"],
         }
     return {
@@ -1435,15 +1448,24 @@ def _deal_entry(offer: dict, ranked: list[dict], today: date, payment_plan: dict
 
 
 def _real_words(real: dict) -> str:
-    return ("about " if real["estimate"] else "") + dollars(real["total"])
+    return f"about {dollars(real['total'])}"
 
 
 def _flip_flags(financed: list[dict], unfinanced: list[dict], names: dict[str, str]) -> list[str]:
-    """Where going by real total would order two ranked prices the other way."""
+    """Where going by real total would order two ranked prices the other way, or part two that are
+    written the same."""
     known = [entry for entry in financed if entry["real"]]
     flags = []
     for index, lower in enumerate(known):
         for higher in known[index + 1 :]:
+            cheaper, dearer = sorted((lower, higher), key=lambda entry: entry["real"]["total"])
+            if lower["otd"] == higher["otd"] and cheaper["real"]["total"] < dearer["real"]["total"]:
+                flags.append(
+                    f"With financing, {names[cheaper['dealer_id']]} is cheaper than "
+                    f"{names[dearer['dealer_id']]} once interest is counted, though both are written "
+                    f"the same: real total {_real_words(cheaper['real'])} against "
+                    f"{_real_words(dearer['real'])}."
+                )
             if lower["otd"] < higher["otd"] and lower["real"]["total"] > higher["real"]["total"]:
                 flags.append(
                     f"With financing, {names[lower['dealer_id']]} is written lower than "
@@ -1475,7 +1497,7 @@ def _vehicle_deals(quotes: list[dict], names: dict, today: date, payment_plan: d
         lists[condition] = [e for e in entries if e["place"] <= BEST_DEAL_PLACES]
         own = {o["dealer_id"]: o["otd_number"] for o in ranked}
         # One that states no financing may turn out to belong to either list.
-        for offer in _lowest_per_dealer([o for o in kept_out if o["financing"] in (condition, "")]):
+        for offer in _worth_naming([o for o in kept_out if o["financing"] in (condition, "")]):
             # The dealer's own ranked price is already as good as anything this one could get them.
             if offer["otd_number"] >= own.get(offer["dealer_id"], math.inf):
                 continue
@@ -1511,7 +1533,7 @@ def best_deals(
 
     {plan_set, vehicles: [{vehicle_id, lists: {with, without}, flags: [sentence], not_ranked}]}. A
     list entry is {offer_id, dealer_id, place, otd, behind, not_itemized, expires_soon, real}, where
-    `real` is {total, estimate, fee_not_included} or None when the interest is unknown. A not_ranked
+    `real` is {total, unconfirmed, fee_not_included} or None when the interest is unknown. A not_ranked
     entry is {offer_id, dealer_id, otd, reasons, would: [{condition, place}]}. Real totals and flags
     give the buyer's payment plan away, so this belongs only where the buyer alone reads.
     """
