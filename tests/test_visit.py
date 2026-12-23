@@ -410,6 +410,35 @@ class AfterDiscountPriceTests(unittest.TestCase):
                     self.assertTrue(result["unsettled"])
         self.assertEqual(self.judge(cases["both ticked"], refused=True)["code"], "wont_fix")
 
+    def test_a_price_nearer_the_after_discount_figure_is_counted_twice(self):
+        for price in (28300, 27900, 28999):
+            with self.subTest(price):
+                result = self.judge(self.rows(**{PRICE_ROW: price}))
+                self.assertEqual((result["code"], result["word"]), ("counted_twice", "DON'T SIGN"))
+                self.assertIn(f"counted twice: ${price:,} is close to", result["why"])
+
+    def test_a_small_cut_on_the_price_row_still_signs(self):
+        result = self.judge(self.rows(**{PRICE_ROW: 29500}))
+        self.assertEqual((result["code"], result["total"]), ("sign", 29500))
+
+    def test_a_large_cut_entered_as_a_new_price_still_signs(self):
+        sheet = [{**row, "extra": True} for row in self.rows(**{PRICE_ROW: 28300})]
+        result = self.judge(sheet, new_total=28300, every_line=True)
+        self.assertEqual((result["code"], result["total"]), ("sign", 28300))
+
+    def test_refusing_to_fix_it_stays_unsettled(self):
+        result = self.judge(self.rows(**{PRICE_ROW: 28000}), refused=True)
+        # Without this the page shows its own all-clear over the refusal.
+        self.assertEqual((result["code"], result["unsettled"]), ("wont_fix", True))
+
+    def test_a_price_line_pairs_whatever_it_is_labelled(self):
+        paper = [
+            {**row, "label": "Sale price"} if row["category"] == "price" else row for row in self.rows()
+        ]
+        result = self.judge(paper)
+        self.assertEqual((result["code"], result["total"]), ("sign", 30000))
+        self.assertTrue(analysis.check_line_items(NET_QUOTE, paper)["matches_quote"])
+
     def test_the_price_after_discounts_with_no_discount_counted_is_not_called_counted_twice(self):
         result = self.judge(self.rows(**{PRICE_ROW: 28000, "Dealer discount": 0, "Rebate": 0}))
         self.assertEqual((result["code"], result["why"]), ("mismatch", "A $2,000 discount is missing."))
