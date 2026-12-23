@@ -46,6 +46,12 @@ NEW_SHEET_NOTE = "on the buyer's order at the visit"
 # Quoted lines are rounded by dealers, so sums this close to the total count as adding up.
 ROUNDING_SLACK = 1.0
 
+# Every other discount label is read as maker money, so a new name for a rebate never counts.
+DEALER_DISCOUNT_LABELS = {"dealer discount", "discount"}
+# Percent of MSRP: below the first is weak, above the second is strong, both ends included in fair.
+DEALER_DISCOUNT_FAIR_FROM = 4.0
+DEALER_DISCOUNT_STRONG_OVER = 7.0
+
 # Line categories for the line-item checker. Amounts are always entered positive;
 # incentives and discounts are subtracted when the OTD is recalculated.
 LINE_CATEGORIES = ("price", "tax", "fee", "add_on", "incentive")
@@ -167,27 +173,16 @@ def msrp_check(offer: dict, vehicle: dict | None, peers: list[dict]) -> tuple[st
 def analyze_offer(
     offer: dict, vehicle: dict | None, preferences: dict, peers: list[dict] | None = None
 ) -> dict:
-    """The offer row plus computed fields: otd_number, discount, discount_pct, discount_basis,
+    """The offer row plus computed fields: otd_number, dealer_discount (see dealer_discount),
     msrp_flag, msrp_note, financing ("with", "without" or "" when nobody said), citable,
-    target_status.
-
-    discount_basis is "vs sticker" only when msrp_source is sticker; any other MSRP is the
-    dealer's say-so, so the discount is "vs quoted MSRP". The flag never changes the ranking.
-
-    Discount is MSRP minus OTD, so it understates the true price cut by the tax and fees
-    inside the OTD; it is a floor, comparable across dealers.
+    target_status. The flag never changes the ranking.
     """
     otd = to_number(offer.get("otd"))
-    msrp = to_number(offer.get("msrp"))
-    discount = round(msrp - otd, 2) if (msrp is not None and otd is not None) else None
-    discount_pct = round(discount / msrp * 100, 2) if discount is not None and msrp else None
     msrp_flag, msrp_note = msrp_check(offer, vehicle, peers or [])
     return {
         **offer,
         "otd_number": otd,
-        "discount": discount,
-        "discount_pct": discount_pct,
-        "discount_basis": "vs sticker" if offer.get("msrp_source") == "sticker" else "vs quoted MSRP",
+        "dealer_discount": dealer_discount(offer),
         "msrp_flag": msrp_flag,
         "msrp_note": msrp_note,
         "financing": FINANCING_BY_METHOD.get(offer.get("payment_method", ""), ""),
@@ -1238,6 +1233,7 @@ def _board_cell(quotes: list[dict], preferences: dict) -> list[dict]:
                 "vin_label": _vin_label(offer),
                 "apr": offer["apr"] if len(apr_choices) > 1 and _is_itemized_total(offer) else "",
                 "add_ons": add_ons,
+                "dealer_discount": offer["dealer_discount"],
                 "car_sold": offer["car_sold"],
                 "expiry": offer["expiry"],
                 "expired": offer["expired"],
@@ -1681,6 +1677,36 @@ def quote_lines(offer: dict) -> list[dict]:
     return lines
 
 
+def dealer_discount(offer: dict) -> dict | None:
+    """What the dealer took off MSRP themselves, before maker rebates: {amount, pct, rating,
+    may_include_rebates, dealer_msrp}. None without a written price whose lines add up and an MSRP,
+    or when the dealer took nothing off. pct is rounded as shown and rating is "weak", "fair" or
+    "strong". may_include_rebates: no discount line says how much of the gap is rebates.
+    dealer_msrp: the MSRP was not read from the window sticker."""
+    msrp = to_number(offer.get("msrp"))
+    if not msrp or not is_written_quote(offer) or price_reading(offer) is None:
+        return None
+    lines = quote_lines(offer)
+    discount_lines = [line for line in lines if line["category"] == "incentive"]
+    dealers_own = sum(line["amount"] for line in discount_lines if _norm(line["label"]) in DEALER_DISCOUNT_LABELS)
+    # The price line leads and, after quote_lines, is the one before any discount line.
+    amount = round(msrp - lines[0]["amount"] + dealers_own, 2)
+    if amount <= 0:
+        return None
+    pct = round(amount / msrp * 100, 1)
+    if pct < DEALER_DISCOUNT_FAIR_FROM:
+        rating = "weak"
+    else:
+        rating = "strong" if pct > DEALER_DISCOUNT_STRONG_OVER else "fair"
+    return {
+        "amount": amount,
+        "pct": pct,
+        "rating": rating,
+        "may_include_rebates": not discount_lines,
+        "dealer_msrp": offer.get("msrp_source") != "sticker",
+    }
+
+
 def lines_total(lines: list[dict]) -> float:
     total = sum(-item["amount"] if item["category"] in _SUBTRACTED else item["amount"] for item in lines)
     return round(total, 2)
@@ -1697,7 +1723,7 @@ def check_line_items(offer: dict, paperwork: list[dict]) -> dict:
 
     `paperwork` items: {category, label, amount}. Returns flags (kind: new_fee, new_add_on,
     new_line, price_change, changed, removed, with category, label and amounts), the quote and paperwork
-    OTD, the change between them, and the discount from MSRP at the paperwork OTD.
+    OTD, and the change between them.
     """
     quote = quote_lines(offer)
     clean = []
@@ -1762,15 +1788,11 @@ def check_line_items(offer: dict, paperwork: list[dict]) -> dict:
     if quote_otd is None:
         quote_otd = lines_total(quote)
     paperwork_otd = lines_total(clean)
-    msrp = to_number(offer.get("msrp"))
-    discount = round(msrp - paperwork_otd, 2) if msrp is not None else None
     return {
         "flags": flags,
         "quote_otd": quote_otd,
         "paperwork_otd": paperwork_otd,
         "otd_change": round(paperwork_otd - quote_otd, 2),
-        "discount": discount,
-        "discount_pct": round(discount / msrp * 100, 2) if discount is not None and msrp else None,
         "matches_quote": not flags and abs(paperwork_otd - quote_otd) < 0.005,
     }
 

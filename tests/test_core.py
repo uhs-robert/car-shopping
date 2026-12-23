@@ -143,7 +143,6 @@ class AnalysisTests(unittest.TestCase):
         result = analysis.analyze_offer(
             {"otd": "30000", "msrp": "33000", "otd_kind": "itemized"}, vehicle, PREFS
         )
-        self.assertEqual((result["discount"], result["discount_pct"]), (3000.0, 9.09))
         self.assertEqual(result["target_status"], "at_or_below_target")
         self.assertEqual(analysis.target_status(32000.0, vehicle), "between")
         self.assertEqual(analysis.target_status(34000.0, vehicle), "above_walk_away")
@@ -291,7 +290,6 @@ class LineItemTests(unittest.TestCase):
         self.assertEqual([f["kind"] for f in result["flags"]], ["new_fee"])
         self.assertEqual(result["paperwork_otd"], 32494.0)
         self.assertEqual(result["otd_change"], 499.0)
-        self.assertEqual(result["discount"], 506.0)
 
     def test_price_change_add_on_and_removed_incentive(self):
         lines = [x for x in self.paperwork() if x["category"] != "incentive"]
@@ -311,6 +309,63 @@ class LineItemTests(unittest.TestCase):
             self.assertTrue(result["flags"])
             with self.assertRaises(KeyError):
                 analysis.check_line_items_for_offer(ws, "zzz", [])
+
+
+class DealerDiscountTests(unittest.TestCase):
+    base = {
+        "msrp": "30000",
+        "msrp_source": "sticker",
+        "sale_price": "29000",
+        "tax": "2000",
+        "incentives": "Dealer discount:1000; Rebate:500",
+        "otd": "29500",
+        "otd_kind": "itemized",
+    }
+
+    def figure(self, **changes):
+        found = analysis.dealer_discount({**self.base, **changes})
+        return found and (found["amount"], found["pct"], found["rating"])
+
+    def test_either_way_of_recording_the_price_gives_the_dealers_own_cut(self):
+        self.assertEqual(self.figure(), (2000, 6.7, "fair"))
+        # The same quote with its sale price written after both discount lines.
+        self.assertEqual(self.figure(sale_price="27500"), (2000, 6.7, "fair"))
+
+    def test_only_the_two_dealer_labels_count(self):
+        for label, amount in (("DISCOUNT", 2000), ("Loyalty discount", 1000), ("Dealer cash", 1000)):
+            with self.subTest(label):
+                self.assertEqual(self.figure(incentives=f"{label}:1000; Rebate:500")[0], amount)
+
+    def test_the_rating_follows_the_percent_as_shown(self):
+        for sale, expected in (
+            (28816, (3.9, "weak")),
+            (28801, (4.0, "fair")),
+            (27899, (7.0, "fair")),
+            (27870, (7.1, "strong")),
+        ):
+            with self.subTest(sale):
+                figure = self.figure(sale_price=str(sale), incentives="", otd=str(sale + 2000))
+                self.assertEqual(figure[1:], expected)
+
+    def test_marks(self):
+        found = analysis.dealer_discount(self.base)
+        self.assertEqual((found["may_include_rebates"], found["dealer_msrp"]), (False, False))
+        bare = {**self.base, "msrp_source": "quoted", "incentives": "", "otd": "31000"}
+        found = analysis.dealer_discount(bare)
+        self.assertEqual((found["may_include_rebates"], found["dealer_msrp"]), (True, True))
+
+    def test_no_figure(self):
+        for name, changes in {
+            "no msrp": {"msrp": ""},
+            "no sale price": {"sale_price": ""},
+            "no total": {"otd": ""},
+            "lines do not add up": {"otd": "31700"},
+            "an estimate": {"otd_kind": "estimate"},
+            "at msrp": {"sale_price": "30000", "incentives": "", "otd": "32000"},
+            "over msrp": {"sale_price": "31000", "incentives": "", "otd": "33000"},
+        }.items():
+            with self.subTest(name):
+                self.assertIsNone(self.figure(**changes))
 
 
 class PriceReadingTests(unittest.TestCase):
@@ -502,15 +557,6 @@ class MsrpTests(unittest.TestCase):
         offers[1]["otd"] = "29000"
         analyzed = self.analyze(offers, {"base_msrp": "33200"})
         self.assertEqual(analysis.pick_best(analyzed)["id"], "o1")
-
-    def test_discount_is_vs_sticker_only_for_a_sticker_source(self):
-        offers = self.offers("33200", "33200", "33200")
-        for offer, source in zip(offers, ("sticker", "quoted", "unknown"), strict=True):
-            offer["msrp_source"] = source
-        result = self.analyze(offers, {})
-        self.assertEqual(
-            [r["discount_basis"] for r in result], ["vs sticker", "vs quoted MSRP", "vs quoted MSRP"]
-        )
 
     def test_msrp_source_defaults_to_unknown_and_is_validated(self):
         row = schema.validate_row("offers", {"id": "x", "dealer_id": "d"}, {"d"}, set())

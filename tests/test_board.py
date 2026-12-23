@@ -144,6 +144,25 @@ class AfterDiscountPriceTests(BoardTestCase):
         self.assertFalse(self.cell()[0]["lines_missing"])
 
 
+class DealerDiscountTests(BoardTestCase):
+    def setUp(self):
+        super().setUp()
+        lines = {"msrp": "30000", "tax": "2000", "incentives": "Dealer discount:1500"}
+        self.offer(ALPHA, 30500, sale_price="30000", **lines)
+        self.offer(ALPHA, 29000, "dealer_financing", sale_price="27000", **{**lines, "incentives": ""})
+
+    def test_each_financing_condition_has_its_own_figure(self):
+        without, with_theirs = (self.cell(c)[0]["dealer_discount"] for c in ("without", "with"))
+        self.assertEqual((without["amount"], without["may_include_rebates"]), (1500, False))
+        self.assertEqual((with_theirs["amount"], with_theirs["may_include_rebates"]), (3000, True))
+
+    def test_status_words_the_figure_and_its_marks(self):
+        out = self.output("status")
+        self.assertIn("dealer discount $1,500 (5.0%), fair", out)
+        self.assertIn("[dealer's MSRP, may include rebates]", out)
+        self.assertNotIn("off MSRP", out)
+
+
 class NewerTotalTests(BoardTestCase):
     def setUp(self):
         super().setUp()

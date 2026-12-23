@@ -162,6 +162,12 @@ const SHORT_LABELS = { with: "With", without: "Without", unconfirmed: "Not confi
 
 const price_button = (id, text) => `<button class="price_link" data-edit="offers:${esc(id)}">${esc(text)}</button>`;
 
+function dealer_discount_html(discount) {
+  if (!discount) return "";
+  const marks = [discount.dealer_msrp ? "dealer's MSRP" : "", discount.may_include_rebates ? "may include rebates" : ""].filter(Boolean);
+  return `<div class="small">Dealer discount ${money(discount.amount)} (${discount.pct.toFixed(1)}%), ${esc(discount.rating)}</div>${marks.length ? `<div class="small muted">${marks.join(", ")}</div>` : ""}`;
+}
+
 function quote_html(quote, index) {
   const offer = by_id(state.offers, quote.id);
   const car = offer.car_id && car_of(offer.car_id);
@@ -180,6 +186,7 @@ function quote_html(quote, index) {
   ].join("");
   return `<div class="quote${under ? " under" : ""}${quote.outdated ? " outdated" : ""}">
     <div>${price_button(quote.id, money(quote.otd))} <span class="small muted">${beside}</span></div>
+    ${dealer_discount_html(quote.dealer_discount)}
     <div class="small muted">${vin}</div>${tags ? `<div>${tags}</div>` : ""}${quote.note ? `<div class="small muted">${esc(quote.note)}</div>` : ""}</div>`;
 }
 
