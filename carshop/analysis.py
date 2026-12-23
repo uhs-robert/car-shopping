@@ -1651,8 +1651,8 @@ def price_reading(offer: dict) -> str | None:
 
 
 def quote_lines(offer: dict) -> list[dict]:
-    """The written quote as category/label/amount lines. The price line is always before discounts,
-    as dealer paper leads with that figure, so the discount lines are subtracted only once."""
+    """The written quote as category/label/amount lines. A price recorded after discounts is raised to
+    the one before them, which dealer paper leads with, so they are subtracted only once."""
     lines = _recorded_lines(offer)
     if price_reading(offer) == "after":
         price = lines[0]
@@ -1664,6 +1664,12 @@ def quote_lines(offer: dict) -> list[dict]:
 def lines_total(lines: list[dict]) -> float:
     total = sum(-item["amount"] if item["category"] in _SUBTRACTED else item["amount"] for item in lines)
     return round(total, 2)
+
+
+def _pair_key(line: dict) -> tuple[str, str]:
+    """What a paperwork line must share with a quoted one to be the same line. The price line goes by
+    its category alone, as its label changes with how the sale price was recorded."""
+    return line["category"], "" if line["category"] == "price" else _norm(line["label"])
 
 
 def check_line_items(offer: dict, paperwork: list[dict]) -> dict:
@@ -1689,10 +1695,10 @@ def check_line_items(offer: dict, paperwork: list[dict]) -> dict:
     # amount cannot hide behind one quoted line each.
     unmatched: dict[tuple[str, str], list[dict]] = {}
     for item in quote:
-        unmatched.setdefault((item["category"], _norm(item["label"])), []).append(item)
+        unmatched.setdefault(_pair_key(item), []).append(item)
     flags = []
     for line in clean:
-        candidates = unmatched.get((line["category"], _norm(line["label"])), [])
+        candidates = unmatched.get(_pair_key(line), [])
         match = next((c for c in candidates if abs(c["amount"] - line["amount"]) <= 0.005), None)
         match = match or (candidates[0] if candidates else None)
         if match is None:
@@ -1852,13 +1858,13 @@ def _pair_lines(quote: list[dict], rows: list[dict]) -> list[dict | None]:
     """
     unmatched: dict[tuple[str, str], list[dict]] = {}
     for item in quote:
-        unmatched.setdefault((item["category"], _norm(item["label"])), []).append(item)
+        unmatched.setdefault(_pair_key(item), []).append(item)
     pairs: list[dict | None] = [None] * len(rows)
     for equal_only in (True, False):
         for index, row in enumerate(rows):
             if row["extra"] or pairs[index] is not None:
                 continue
-            candidates = unmatched.get((row["category"], _norm(row["label"])), [])
+            candidates = unmatched.get(_pair_key(row), [])
             for position, item in enumerate(candidates):
                 amount = row["amount"]
                 if not equal_only or (amount is not None and abs(item["amount"] - amount) <= 0.005):
@@ -1957,14 +1963,17 @@ def visit_verdict(
             rows = [{**r, "extra": False} for r in rows]
 
     # Paper may also show the price with the discounts already off. Typed as the price while a discount
-    # line counts too, it takes them off twice and the total comes out low enough to sign.
+    # line counts too, it takes them off twice and the total comes out low enough to sign. That figure
+    # may have moved since it was recorded, so anything nearer to it than to the raised price is held;
+    # a real cut that large still goes through as a new price.
     counted_twice = False
     if new_total is None and offer is not None and price_reading(offer) == "after":
         typed = [r["amount"] for r in rows if r["category"] == "price" and r["amount"] is not None]
-        net_price = to_number(offer["sale_price"])
+        typed_price = sum(typed)
+        halfway = to_number(offer["sale_price"]) + _discount_total(quote_lines(offer)) / 2
         counted_twice = (
             bool(typed)
-            and abs(sum(typed) - net_price) < ROUNDING_SLACK
+            and typed_price < halfway
             and any(r["category"] == "incentive" and r["amount"] for r in rows)
         )
 
@@ -2068,7 +2077,7 @@ def visit_verdict(
     # The first rule that applies wins: paper that must not be signed outranks anything about price.
     if (bad_rows or over_total or counted_twice) and refused:
         why = "They won't fix the paperwork."
-        return verdict("wont_fix", "leave", "LEAVE", why, words["wont_fix"])
+        return verdict("wont_fix", "leave", "LEAVE", why, words["wont_fix"], unsettled=counted_twice)
     if over_total:
         compared = "their new price"
         if new_total is None:
@@ -2078,7 +2087,8 @@ def visit_verdict(
         return verdict("over_total", "counter", "DON'T SIGN", why, line)
     # Ahead of the price rules, which would be judging a total that is too low.
     if counted_twice:
-        why = f"Discounts counted twice: {dollars(net_price)} already has them off. Enter the price before them."
+        close_to = f"{dollars(typed_price)} is close to their price with them already off"
+        why = f"Discounts counted twice: {close_to}. Enter the price before them."
         return verdict("counted_twice", "counter", "DON'T SIGN", why, words["read"], unsettled=True)
     if walk_away is not None and latest_price is not None and latest_price > walk_away + 0.005:
         return verdict("too_high", "leave", "LEAVE", "This price is too high.", words["too_high"])

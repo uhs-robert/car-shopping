@@ -96,7 +96,7 @@ fact {value|null, varies, source, source_url, checked_on, note, from_model}
 
 ### Line-item check
 
-Paperwork is `[{category, label, amount}]` with category one of `price`, `tax`, `fee`, `add_on`, `incentive` and amounts entered positive (incentives are subtracted). Offer columns `fees`, `add_ons` and `incentives` hold `"Label:amount; Label:amount"`. An offer's `sale_price` may be recorded before or after its `incentives`; `price_reading` tells which by the one that adds up to `otd`. For an after-discount price the quote's price line is raised by the discounts and labelled `Price before discounts`. Result: `{flags [{kind, label, quoted, paperwork}], quote_otd, paperwork_otd, otd_change, discount, discount_pct, matches_quote}`; flag kinds are `new_fee`, `new_add_on`, `new_line`, `price_change`, `changed`, `removed`.
+Paperwork is `[{category, label, amount}]` with category one of `price`, `tax`, `fee`, `add_on`, `incentive` and amounts entered positive (incentives are subtracted). Offer columns `fees`, `add_ons` and `incentives` hold `"Label:amount; Label:amount"`. An offer's `sale_price` may be recorded before or after its `incentives`; `price_reading` tells which by the one that adds up to `otd`. For an after-discount price the quote's price line is raised by the discounts and labelled `Price before discounts`. Price lines pair by category, whatever their label. Result: `{flags [{kind, label, quoted, paperwork}], quote_otd, paperwork_otd, otd_change, discount, discount_pct, matches_quote}`; flag kinds are `new_fee`, `new_add_on`, `new_line`, `price_change`, `changed`, `removed`.
 
 ### Visit brief (`visit_brief`)
 
