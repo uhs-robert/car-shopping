@@ -39,6 +39,22 @@ def cmd_init(args) -> int:
     return 0
 
 
+def _dealer_discount_words(discount: dict | None) -> tuple[str, str]:
+    """The figure and its caveats, apart so that the figure keeps to its column."""
+    if discount is None:
+        return "n/a", ""
+    words = f"{analysis.dollars(discount['amount'])} ({discount['pct']:.1f}%), {discount['rating']}"
+    marks = [
+        mark
+        for mark, on in (
+            ("dealer's MSRP", discount["dealer_msrp"]),
+            ("may include rebates", discount["may_include_rebates"]),
+        )
+        if on
+    ]
+    return words, ", ".join(marks)
+
+
 def cmd_status(args) -> int:
     state = analysis.build_state(_workspace(args))
     rnd = state["round"]
@@ -56,13 +72,14 @@ def cmd_status(args) -> int:
     print("\nOffers by OTD (lowest first)")
     for o in offers:
         v = vehicles.get(o["vehicle_id"])
-        pct = f"{o['discount_pct']:.1f}%" if o["discount_pct"] is not None else "n/a"
+        discount, marks = _dealer_discount_words(o["dealer_discount"])
         marker = "*" if o["id"] == state["best"]["overall_citable"] else " "
         print(
             f" {marker}{o['id']:<5}{dealers.get(o['dealer_id'], o['dealer_id']):<26}{_money(o['otd_number']):>12}"
-            f"  off MSRP {pct:>6}  {o['citable']:<8}{o['target_status']}"
+            f"  dealer discount {discount:<24}{o['citable']:<8}{o['target_status']}"
             + (f"  ({v['model']})" if v else "")
             + ("  needs their financing" if o["financing"] == "with" else "")
+            + (f"  [{marks}]" if marks else "")
         )
         if o["msrp_flag"]:
             print(f"        ! {o['msrp_note']}")

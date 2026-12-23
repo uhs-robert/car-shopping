@@ -40,7 +40,7 @@ Call these from handlers; return their results as JSON. Map `ValidationError` to
 ```
 today, config {buyer, preferences, rounds}, vehicles [row], dealers [row + on_hold], trade_offers [row],
 messages [row], tasks [row], incentive_names [str],
-offers [offer row + car_id, car_sold, otd_number, discount, discount_pct, citable ("signed"|"written"|"none"),
+offers [offer row + car_id, car_sold, otd_number, dealer_discount ({amount, pct, rating, may_include_rebates, dealer_msrp}|null), citable ("signed"|"written"|"none"),
         financing ("without"|"with"|""), superseded, outdated_by (offer id|""), expired,
         target_status ("at_or_below_target"|"between"|"above_walk_away"|"no_target")],
 board (what the Offers page shows; see offer_board), holds [{dealer_id, until}],
@@ -96,7 +96,7 @@ fact {value|null, varies, source, source_url, checked_on, note, from_model}
 
 ### Line-item check
 
-Paperwork is `[{category, label, amount}]` with category one of `price`, `tax`, `fee`, `add_on`, `incentive` and amounts entered positive (incentives are subtracted). Offer columns `fees`, `add_ons` and `incentives` hold `"Label:amount; Label:amount"`. An offer's `sale_price` may be recorded before or after its `incentives`; `price_reading` tells which by the one that adds up to `otd`. For an after-discount price the quote's price line is raised by the discounts and labelled `Price before discounts`. Price lines pair by category, whatever their label. Result: `{flags [{kind, label, quoted, paperwork}], quote_otd, paperwork_otd, otd_change, discount, discount_pct, matches_quote}`; flag kinds are `new_fee`, `new_add_on`, `new_line`, `price_change`, `changed`, `removed`.
+Paperwork is `[{category, label, amount}]` with category one of `price`, `tax`, `fee`, `add_on`, `incentive` and amounts entered positive (incentives are subtracted). Offer columns `fees`, `add_ons` and `incentives` hold `"Label:amount; Label:amount"`. An offer's `sale_price` may be recorded before or after its `incentives`; `price_reading` tells which by the one that adds up to `otd`. For an after-discount price the quote's price line is raised by the discounts and labelled `Price before discounts`. Price lines pair by category, whatever their label. Result: `{flags [{kind, label, quoted, paperwork}], quote_otd, paperwork_otd, otd_change, matches_quote}`; flag kinds are `new_fee`, `new_add_on`, `new_line`, `price_change`, `changed`, `removed`.
 
 ### Visit brief (`visit_brief`)
 
@@ -120,4 +120,5 @@ Sign, counter, your call or leave is decided here and unit tested; the page only
 
 - Round templates: `carshop/data/templates/round-N.md` are the defaults copied into a new workspace's `templates/`; the workspace copy wins when present. Round 4 is the in-store visit and its written follow-up. `round-2-confirm.md` goes to a dealer who is asked to confirm a quote instead of beating a price, `round-2-itemize.md` to one who is asked to itemize a total they wrote, `round-4-no-price.md` replaces the round 4 follow-up when there is no price to name, and `web-form.md` is the short round 1 text for a dealer's form. A workspace made before those four existed uses the defaults for them.
 - `carshop/data/tactics.json` must be an object with `tactics` (list of cards with a `name`), `phone_scripts` (list), `visit_lines` (the one line to say per situation; `{beat}`, `{price}`, `{total}` and `{label}` are filled in) and `visit_replies` (`they`, `say`, `also`, `why`, the `tactics` card names it answers, and `first` for the ones shown first and printed). The dashboard and the skill read `tactics` and `phone_scripts`.
-- Citable rule: `signed` needs `otd_kind=itemized`, `buyers_order=yes` and a VIN; `written` needs `otd_kind=itemized`, no add-ons when `preferences.exclude_add_ons` is yes, and a stated, accepted payment method (`signed` needs the last two as well); anything else is `none` and is never cited. `discount` is MSRP minus OTD.
+- Citable rule: `signed` needs `otd_kind=itemized`, `buyers_order=yes` and a VIN; `written` needs `otd_kind=itemized`, no add-ons when `preferences.exclude_add_ons` is yes, and a stated, accepted payment method (`signed` needs the last two as well); anything else is `none` and is never cited.
+- Dealer discount: MSRP minus the price before discount lines, plus the lines labelled `Dealer discount` or `Discount`; every other discount line is maker money. `analysis.dealer_discount` has the rating cutoffs and when there is no figure. It is shown only and changes no citing or ranking.

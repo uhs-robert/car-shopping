@@ -44,7 +44,7 @@ class ReadEndpointTests(ApiTestCase):
         self.assertEqual(response.status, 200)
         for key in ("offers", "best", "round", "actions", "trade", "dealers"):
             self.assertIn(key, state)
-        self.assertIn("discount_pct", state["offers"][0])
+        self.assertIn("dealer_discount", state["offers"][0])
 
     def test_schema_lists_every_table(self):
         _, payload = self.call("GET", "/api/schema")
