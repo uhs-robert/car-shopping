@@ -232,5 +232,28 @@ class WordingTests(OverviewTestCase):
         self.assertTrue(self.row(ALPHA)["step"].startswith("Asked for a price."))
 
 
+class DraftAmountTests(OverviewTestCase):
+    def test_a_row_sends_the_quote_the_message_uses_not_the_price_it_displays(self):
+        self.offer(ALPHA, 30000, add_ons="Tint:200", vin="5XYEXAMPLE0000001")
+        self.offer(ALPHA, 31000, vin="5XYEXAMPLE0000002")
+        row = self.row(ALPHA)
+        self.assertEqual((row["kind"], row["theirs"]["otd"]), ("confirm_quote", 30000))
+        self.assertEqual(row["own_amounts"], [31000])
+
+    def test_a_replaced_price_is_not_sent(self):
+        self.offer(ALPHA, 33000, date="2027-03-01")
+        self.offer(ALPHA, 31500, date="2027-03-02")
+        self.assertEqual(self.row(ALPHA)["own_amounts"], [31500])
+
+
+class FoldTests(OverviewTestCase):
+    def test_counters_alone_fold_after_eight_rows(self):
+        self.offer(ALPHA, 30000)
+        for number in range(10):
+            dealer = self.ws.add_row("dealers", {"name": f"Extra {number}"})["id"]
+            self.offer(dealer, 31000)
+        self.assertEqual(self.overview()["your_move_shown"], 8)
+
+
 if __name__ == "__main__":
     unittest.main()
