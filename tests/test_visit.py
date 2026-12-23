@@ -369,6 +369,68 @@ class NewSheetTests(unittest.TestCase):
         self.assertNotIn("new_offer", result)
 
 
+NET_QUOTE = {
+    "id": "q4",
+    "otd": "30000",
+    "otd_kind": "itemized",
+    "sale_price": "28000",
+    "tax": "2000",
+    "incentives": "Dealer discount:1500; Rebate:500",
+}
+PRICE_ROW = "Price before discounts"
+
+
+class AfterDiscountPriceTests(unittest.TestCase):
+    """A quote recorded with its $28,000 price already less $2,000 of discounts."""
+
+    def judge(self, paperwork, **kw):
+        kw = {"target": 40000, "beat": None, "pushed": True, **kw}
+        return judge(paperwork, offer=NET_QUOTE, **kw)
+
+    def rows(self, **changed):
+        return same(NET_QUOTE, **changed)
+
+    def test_matching_paperwork_can_be_signed(self):
+        result = self.judge(self.rows())
+        self.assertEqual((result["code"], result["total"], result["bad_rows"]), ("sign", 30000, []))
+
+    def test_the_price_after_discounts_with_a_discount_ticked_is_never_signed(self):
+        cases = {
+            "both ticked": self.rows(**{PRICE_ROW: 28000}),
+            "one ticked, one missing": self.rows(**{PRICE_ROW: 28000, "Rebate": 0}),
+            "one ticked, one unchecked": self.rows(**{PRICE_ROW: 28000, "Rebate": None}),
+        }
+        for name, rows in cases.items():
+            for limits in ({}, {"target": None}, {"walk_away": 25000}):
+                with self.subTest(name, **limits):
+                    result = self.judge(rows, **limits)
+                    self.assertEqual((result["code"], result["word"]), ("counted_twice", "DON'T SIGN"))
+                    self.assertIn("counted twice", result["why"])
+                    # The page shows its own all-clear over any verdict that is not unsettled.
+                    self.assertTrue(result["unsettled"])
+        self.assertEqual(self.judge(cases["both ticked"], refused=True)["code"], "wont_fix")
+
+    def test_the_price_after_discounts_with_no_discount_counted_is_not_called_counted_twice(self):
+        result = self.judge(self.rows(**{PRICE_ROW: 28000, "Dealer discount": 0, "Rebate": 0}))
+        self.assertEqual((result["code"], result["why"]), ("mismatch", "A $2,000 discount is missing."))
+
+    def test_changes_on_their_paper_are_still_named(self):
+        self.assertEqual(self.judge(self.rows(Rebate=0))["why"], "A $500 discount is missing.")
+        self.assertEqual(self.judge(self.rows(**{PRICE_ROW: 30500}))["why"], "They added $500.")
+
+    def test_a_quote_recorded_before_discounts_is_not_warned_about(self):
+        offer = {**NET_QUOTE, "sale_price": "30000"}
+        rows = same(offer, **{"Sale price": 28000})
+        result = judge(rows, offer=offer, target=40000, beat=None, pushed=True)
+        self.assertEqual((result["code"], result["total"]), ("sign", 28000))
+
+    def test_a_copied_sheet_with_the_price_before_discounts_stays_itemized(self):
+        lines = [{k: row[k] for k in ("category", "label", "amount")} for row in self.rows()]
+        saved = {**analysis.offer_fields(lines), "otd": "30000"}
+        self.assertEqual(analysis.price_reading(saved), "before")
+        self.assertTrue(analysis.is_itemized(saved))
+
+
 class VisitEndpointTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -435,6 +497,13 @@ class CheatsheetTests(unittest.TestCase):
         self.assertEqual(sheet["limits"]["note"], "Beats $31,640 but over my target: my call.")
         self.assertIn("It beats $31,640, on paper", sheet["sign_if"])
         self.assertNotIn("Lakeside", json.dumps(sheet))
+
+    def test_a_price_recorded_after_discounts_gets_a_sheet_that_adds_up(self):
+        fields = {"sale_price": "29420", "tax": "2075", "fees": "Doc fee:395", "incentives": "Rebate:500"}
+        self.ws.update_row("offers", "o2", {**fields, "otd": "31890"})
+        sheet = self.brief()["cheatsheet"]
+        self.assertEqual(sheet["lines"][0], {"label": "Price before discounts", "amount": "$29,920"})
+        self.assertEqual((sheet["lines"][-1]["amount"], sheet["total"]), ("-$500", "$31,890"))
 
     def test_limits_are_only_under_limits(self):
         sheet = self.brief()["cheatsheet"]

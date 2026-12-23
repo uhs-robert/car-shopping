@@ -1619,8 +1619,7 @@ def _norm(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", label.lower()).strip()
 
 
-def quote_lines(offer: dict) -> list[dict]:
-    """The written quote as category/label/amount lines."""
+def _recorded_lines(offer: dict) -> list[dict]:
     lines = []
     if to_number(offer.get("sale_price")) is not None:
         lines.append({"category": "price", "label": "Sale price", "amount": to_number(offer["sale_price"])})
@@ -1628,6 +1627,37 @@ def quote_lines(offer: dict) -> list[dict]:
         lines.append({"category": "tax", "label": "Tax", "amount": to_number(offer["tax"])})
     for category, column in (("fee", "fees"), ("add_on", "add_ons"), ("incentive", "incentives")):
         lines += [{"category": category, **line} for line in parse_lines(offer.get(column, ""))]
+    return lines
+
+
+def _discount_total(lines: list[dict]) -> float:
+    return sum(line["amount"] for line in lines if line["category"] == "incentive")
+
+
+def price_reading(offer: dict) -> str | None:
+    """Whether the recorded sale price is the one "before" or "after" the discount lines, judged by
+    which adds up to the total. None when neither does or either figure is blank."""
+    total = to_number(offer.get("otd"))
+    if total is None or to_number(offer.get("sale_price")) is None:
+        return None
+    lines = _recorded_lines(offer)
+    # "before" goes first: with next to no discounts both fit, and then nothing needs raising.
+    if abs(lines_total(lines) - total) < ROUNDING_SLACK:
+        return "before"
+    discounts = _discount_total(lines)
+    if discounts > 0 and abs(lines_total(lines) + discounts - total) < ROUNDING_SLACK:
+        return "after"
+    return None
+
+
+def quote_lines(offer: dict) -> list[dict]:
+    """The written quote as category/label/amount lines. The price line is always before discounts,
+    as dealer paper leads with that figure, so the discount lines are subtracted only once."""
+    lines = _recorded_lines(offer)
+    if price_reading(offer) == "after":
+        price = lines[0]
+        price["amount"] = round(price["amount"] + _discount_total(lines), 2)
+        price["label"] = "Price before discounts"
     return lines
 
 
@@ -1926,6 +1956,18 @@ def visit_verdict(
             quote = adopted
             rows = [{**r, "extra": False} for r in rows]
 
+    # Paper may also show the price with the discounts already off. Typed as the price while a discount
+    # line counts too, it takes them off twice and the total comes out low enough to sign.
+    counted_twice = False
+    if new_total is None and offer is not None and price_reading(offer) == "after":
+        typed = [r["amount"] for r in rows if r["category"] == "price" and r["amount"] is not None]
+        net_price = to_number(offer["sale_price"])
+        counted_twice = (
+            bool(typed)
+            and abs(sum(typed) - net_price) < ROUNDING_SLACK
+            and any(r["category"] == "incentive" and r["amount"] for r in rows)
+        )
+
     pairs = _pair_lines(quote or [], rows)
     bad_rows, added, add_on_quoted, missing = [], 0.0, False, []
     total = written
@@ -2024,7 +2066,7 @@ def visit_verdict(
         return verdict("over_own_total", "counter", "DON'T SIGN", why, line, unsettled)
 
     # The first rule that applies wins: paper that must not be signed outranks anything about price.
-    if (bad_rows or over_total) and refused:
+    if (bad_rows or over_total or counted_twice) and refused:
         why = "They won't fix the paperwork."
         return verdict("wont_fix", "leave", "LEAVE", why, words["wont_fix"])
     if over_total:
@@ -2034,6 +2076,10 @@ def visit_verdict(
         why = f"Their lines add up to {dollars(listed - written)} more than {compared}."
         line = words["over_total" if new_total is None else "over_new_total"]
         return verdict("over_total", "counter", "DON'T SIGN", why, line)
+    # Ahead of the price rules, which would be judging a total that is too low.
+    if counted_twice:
+        why = f"Discounts counted twice: {dollars(net_price)} already has them off. Enter the price before them."
+        return verdict("counted_twice", "counter", "DON'T SIGN", why, words["read"], unsettled=True)
     if walk_away is not None and latest_price is not None and latest_price > walk_away + 0.005:
         return verdict("too_high", "leave", "LEAVE", "This price is too high.", words["too_high"])
     if bad_rows:
