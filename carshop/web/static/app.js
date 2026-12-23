@@ -286,7 +286,7 @@ const count_of = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function deadline_html(days) {
   if (days === null) return '<a class="big" href="#/settings">No deadline set</a>';
   const text = days > 0 ? `${count_of(days, "day")} left` : days === 0 ? "Deadline is today" : "Deadline passed";
-  return `<div class="big" title="${esc(state.config.buyer.deadline)}">${text}</div>`;
+  return `<div><span class="big">${text}</span> <span class="small muted">${esc(short_date(state.config.buyer.deadline))}</span></div>`;
 }
 
 function round_words() {
@@ -326,7 +326,17 @@ function strip_html() {
     ${cars.join("") || '<a class="car_price" href="#/settings">No cars yet: add one in Settings</a>'}</div>`;
 }
 
-const draft_anchor = (path) => `draft_${path.replace(/[^\w-]/g, "_")}`;
+// "_" is escaped too, so that no two paths share an anchor.
+const draft_anchor = (path) => `draft_${path.replace(/[^a-zA-Z0-9-]/g, (c) => `_${c.charCodeAt(0).toString(16)}_`)}`;
+
+const amounts_in = (text) => (text.match(/\$\d[\d,]*(\.\d+)?/g) || []).map((found) => Number(found.replace(/[$,]/g, "")));
+
+// A draft matches on dealer and round only, so it can predate a price. It still says what the step says
+// when it names every amount of the step, and no other but the dealer's own.
+function draft_is_current(draft, row) {
+  const in_step = amounts_in(row.step), in_draft = amounts_in(`${draft.subject || ""} ${draft.body || ""}`);
+  return in_step.every((n) => in_draft.includes(n)) && in_draft.every((n) => in_step.includes(n) || n === row.theirs?.otd);
+}
 
 // The unsent draft for the first of the row's rounds that has one. Phone scripts are not sent.
 function draft_to_open(row) {
@@ -343,7 +353,9 @@ function move_button(row, first) {
   const cls = first ? "btn primary" : "btn";
   if (row.kind === "buyers_order") return `<a class="${cls}" href="/visit/${encodeURIComponent(row.dealer_id)}">Visit mode</a>`;
   const draft = draft_to_open(row);
-  return draft ? `<a class="${cls}" href="#/drafts/${draft_anchor(draft.path)}">${DRAFT_BUTTONS[draft.status] || "Review draft"}</a>` : "";
+  if (!draft) return "";
+  const link = (classes, text) => `<a class="${classes}" href="#/drafts/${draft_anchor(draft.path)}">${text}</a>`;
+  return draft_is_current(draft, row) ? link(cls, DRAFT_BUTTONS[draft.status] || "Review draft") : link("btn", "Check draft: price changed");
 }
 
 function move_html(row, first) {
@@ -360,12 +372,12 @@ function move_html(row, first) {
     <div class="step">${esc(row.step)}${more}</div><div class="act">${move_button(row, first)}</div></li>`;
 }
 
-function group_html(title, rows, cls = "", empty = "") {
+function group_html(title, rows, cls = "", empty = "", shown = ROWS_SHOWN) {
   if (!rows.length && !empty) return "";
   const list = (part, start) => `<ul class="moves">${part.map((row, i) => move_html(row, !cls && start + i === 0)).join("")}</ul>`;
-  const rest = rows.slice(ROWS_SHOWN);
+  const rest = rows.slice(shown);
   const body = rows.length
-    ? list(rows.slice(0, ROWS_SHOWN), 0) + (rest.length ? `<details class="rest"><summary>Show ${rest.length} more</summary>${list(rest, ROWS_SHOWN)}</details>` : "")
+    ? list(rows.slice(0, shown), 0) + (rest.length ? `<details class="rest"><summary>Show ${rest.length} more</summary>${list(rest, shown)}</details>` : "")
     : `<p class="muted nothing">${empty}</p>`;
   return `<section class="${cls}"><h2>${title} <span class="muted">${rows.length}</span></h2><div class="card move_card">${body}</div></section>`;
 }
@@ -381,7 +393,7 @@ const views = {
     const o = state.overview;
     const nothing = state.dealers.length ? "Nothing to do right now." : 'No dealers yet. <a href="#/dealers">Add one</a>.';
     return `${strip_html()}
-    ${group_html("Your move", o.your_move, "", nothing)}
+    ${group_html("Your move", o.your_move, "", nothing, o.your_move_shown)}
     ${group_html("Waiting on them", o.waiting, "quiet")}
     ${group_html("On hold", o.on_hold, "quiet")}
     ${unlisted_html("Declined", o.declined)}

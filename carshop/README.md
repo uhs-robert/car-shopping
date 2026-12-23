@@ -48,7 +48,8 @@ best {overall: offer id|null, overall_citable: offer id|null, by_vehicle: {vehic
 trade {best: trade row|null, net_cost_best_offer: number|null},
 round {current, due, complete, overdue, awaiting_dealers [dealer id]},
 waiting {dealer id: {owes ("dealer"|"buyer"), since}}, guessed_counters [{dealer_id, message_id}],
-actions [{dealer_id, round, kind, text}]   kinds: first_contact, follow_up, set_vehicle, ask_itemized, confirm_financing, confirm_quote, counter, final_bid, buyers_order, task
+actions [{dealer_id, round, kind, text, step, vehicle_id}, a task also due]   kinds: first_contact, follow_up, set_vehicle, ask_itemized, confirm_financing, confirm_quote, counter, final_bid, buyers_order, task
+overview {days_left, round_ends_in, cars, your_move, your_move_shown, waiting, on_hold, declined, not_contacted, quiet}   what the Overview page says; see analysis.overview
 ```
 
 ### Which price is cited to whom
