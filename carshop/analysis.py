@@ -29,6 +29,9 @@ REMIND_WITHIN_DAYS = 3
 
 LOG_AS_CONFIRM = "Log it with purpose=confirm."
 
+# The one step that may open a round 1 draft in a later round; see overview.
+FIRST_REQUEST = "Send your first price request"
+
 # Said beside a price to beat whose car is gone. The price still counts; the owner decided that.
 SOLD_WARNING = "The car behind this price is marked sold, so there may be no car to buy at it."
 
@@ -970,6 +973,8 @@ def derive_actions(
                 text += " Log it with purpose=counter."
                 lead = "Counter missed in round 2" if missed else "Counter"
                 short = f"{lead}: {_counter_step(step['cite'], on_car(step['vehicle_id']))}"
+                if question:
+                    short += " Also ask about financing."
                 add("counter", short, text, 2, step["vehicle_id"])
             elif question and may_write:
                 add(
@@ -1010,7 +1015,7 @@ def derive_actions(
                 )
                 add(
                     "first_contact",
-                    f"Send your first price request{how}.",
+                    f"{FIRST_REQUEST}{how}.",
                     f"Send the round 1 request via {dealer['contact_method'] or 'email'}.",
                 )
             elif (in_now or offers) and not has_quote and may_write and not raised:
@@ -1025,9 +1030,7 @@ def derive_actions(
             if not any(is_written_total(o) for o in offers):
                 add(
                     "ask_itemized",
-                    "Ask for a written, itemized price."
-                    if mine or offers
-                    else "Send your first price request.",
+                    "Ask for a written, itemized price." if mine or offers else f"{FIRST_REQUEST}.",
                     "No itemized price from them yet, so there is nothing to counter. "
                     "Ask for a written itemized OTD or buyer's order.",
                 )
@@ -1350,19 +1353,18 @@ def offer_board(
 
 # --- the overview page -------------------------------------------------------
 
-# Which of a dealer's actions is their one next step. Naming the car comes first, because a quote is not
-# compared until then, which can change every step after it.
+# Which of a dealer's actions is their one next step. The round 4 visit leads everything. Naming the car
+# comes next, because a quote is not compared until then, which can change every step after it.
 _STEP_ORDER = (
+    "buyers_order",
     "set_vehicle",
     "counter",
-    "buyers_order",
     "confirm_financing",
     "confirm_quote",
     "ask_itemized",
     "first_contact",
     "final_bid",
     "follow_up",
-    "reply",
     "task",
 )
 # The steps that are a message to write, so that an unsent draft belongs beside them.
@@ -1375,6 +1377,8 @@ _DRAFTED = {
     "final_bid",
     "follow_up",
 }
+# Rows of "Your move" drawn before "Show more", unless overdue tasks need more room.
+_ROWS_SHOWN = 8
 _ASKED = {
     "price_request": "Asked for a price",
     "counter": "Countered",
@@ -1464,8 +1468,9 @@ def _needs_doing_now(action: dict, today: date) -> bool:
 
 def _waiting_step(state: dict, dealer_id: str, today: date) -> str:
     """What the dealer was last asked, and the day a reminder is suggested."""
-    sent = [m for m in state["messages"] if m["dealer_id"] == dealer_id and m["direction"] == "out"]
-    last = _in_log_order(sent, "date")[-1]
+    # Ordered before filtering, as who_owes does: an undated message takes its place from the one above it.
+    mine = [m for m in state["messages"] if m["dealer_id"] == dealer_id]
+    last = [m for m in _in_log_order(mine, "date") if m["direction"] == "out"][-1]
     said = _ASKED.get(last["purpose"], "You wrote")
     step = f"{said} {_day(last['date'])}." if last["date"] else f"{said}."
     current = state["round"]["current"]
@@ -1485,11 +1490,14 @@ def _days_until(iso: str, today: date) -> int | None:
 def overview(state: dict, today: date) -> dict:
     """What the dashboard's Overview page says, so that it is decided and tested here.
 
-    {days_left, round_ends_in, cars, your_move, waiting, on_hold, declined, not_contacted, quiet}.
+    {days_left, round_ends_in, cars, your_move, your_move_shown, waiting, on_hold, declined,
+    not_contacted, quiet}.
     `cars` has one entry per configured car: {vehicle_id, car, price} plus, when it has a price,
     {dealer_id, to_target, citable, notes, cite}. The three groups hold rows {dealer_id, kind, step,
-    more, theirs, draft_rounds}; a task with no dealer is a row with a blank dealer_id. Each dealer is
-    in exactly one of the groups or the last three lists, which hold ids of dealers with no row.
+    more, theirs, draft_rounds}; a task with no dealer is a row with a blank dealer_id, and a declined
+    dealer has a row only for a task that is due. Each dealer is in exactly one of the groups or the last
+    three lists, which hold ids of dealers with no row. `your_move_shown` is how many of those rows are
+    drawn before "Show more", which never hides an overdue task.
     """
     vehicles = {v["id"]: v for v in state["vehicles"]}
     labels = car_labels(vehicles)
@@ -1512,12 +1520,13 @@ def overview(state: dict, today: date) -> dict:
 
     # `actions` are the dealer's, led by the one `step` words when the row is about that action.
     def row(dealer_id: str, kind: str, step: str, actions: list[dict], vehicle_id: str = "") -> dict:
-        written = any(m["dealer_id"] == dealer_id and m["direction"] == "out" for m in state["messages"])
         shown = actions[0] if actions and actions[0]["kind"] == kind else None
         draft_rounds = []
         if shown and kind in _DRAFTED:
-            # A dealer never written to may still have only the round 1 draft waiting.
-            draft_rounds = list(dict.fromkeys([shown["round"], *([] if written else [1])]))
+            # A dealer never written to may still have only the round 1 draft waiting. No other step may
+            # open it: it is not the message they call for.
+            first_request = [1] if step.startswith(FIRST_REQUEST) else []
+            draft_rounds = list(dict.fromkeys([shown["round"], *first_request]))
         others = actions[1:] if shown else actions
         return {
             "dealer_id": dealer_id,
@@ -1528,6 +1537,8 @@ def overview(state: dict, today: date) -> dict:
             "draft_rounds": draft_rounds,
         }
 
+    # (due date, row) for tasks that no dealer's place in the groups stands for.
+    task_rows: list[tuple[str, dict]] = []
     for position, dealer in enumerate(state["dealers"]):
         did = dealer["id"]
         actions = sorted(by_dealer.get(did, []), key=lambda a: _STEP_ORDER.index(a["kind"]))
@@ -1535,7 +1546,14 @@ def overview(state: dict, today: date) -> dict:
         since = state["waiting"].get(did, {}).get("since", "")
         pressing = [a for a in actions if a["kind"] != "task" or _needs_doing_now(a, today)]
         if dealer["status"] == "declined":
-            result["declined"].append(did)
+            # Only tasks are left for them.
+            if not pressing:
+                result["declined"].append(did)
+                continue
+            first = pressing[0]
+            others = [first, *(a for a in actions if a is not first)]
+            due_dates = sorted(a["due"] for a in pressing if a["due"])
+            task_rows.append((due_dates[0] if due_dates else "", row(did, "task", first["step"], others)))
         elif dealer["on_hold"]:
             tasks = [a["step"] for a in pressing if a["kind"] == "task"]
             step = " ".join([f"Until {_day(dealer['hold_until'])}.", *tasks])
@@ -1543,7 +1561,8 @@ def overview(state: dict, today: date) -> dict:
             result["on_hold"].append(row(did, "hold", step, rest))
             sort_keys[did] = (dealer["hold_until"], position)
         elif pressing or owes == "buyer":
-            if pressing:
+            # A task never stands in for a reply they are waiting on.
+            if pressing and not (owes == "buyer" and all(a["kind"] == "task" for a in pressing)):
                 first = pressing[0]
                 later = [a for a in actions if a is not first]
                 entry = row(did, first["kind"], first["step"], [first, *later], first["vehicle_id"])
@@ -1552,7 +1571,8 @@ def overview(state: dict, today: date) -> dict:
             result["your_move"].append(entry)
             turn = {"buyer": 0, "dealer": 1, None: 2}[owes]
             has_counter = any(a["kind"] == "counter" for a in actions)
-            sort_keys[did] = (not has_counter, turn, since or "9999", position)
+            visiting = entry["kind"] == "buyers_order"
+            sort_keys[did] = (not visiting, not has_counter, turn, since or "9999", position)
         elif owes == "dealer":
             result["waiting"].append(row(did, "waiting", _waiting_step(state, did, today), actions))
             sort_keys[did] = (since or "9999", position)
@@ -1563,9 +1583,20 @@ def overview(state: dict, today: date) -> dict:
 
     for group in ("your_move", "waiting", "on_hold"):
         result[group].sort(key=lambda r: sort_keys[r["dealer_id"]])
-    loose = sorted(by_dealer.get("", []), key=lambda a: a.get("due") or "")
-    # The page already labels these rows as the owner's task.
-    result["your_move"] += [row("", "task", a["step"].removeprefix("Your task: "), [a]) for a in loose]
+
+    for action in by_dealer.get("", []):
+        if _needs_doing_now(action, today):
+            # The page already labels these rows as the owner's task.
+            step = action["step"].removeprefix("Your task: ")
+            task_rows.append((action["due"], row("", "task", step, [action])))
+    task_rows.sort(key=lambda task: (not task[0], task[0]))
+    overdue = [entry for due, entry in task_rows if due and due < state["today"]]
+    moves = result["your_move"]
+    # Overdue tasks go under the visit and the counters, ahead of everything else.
+    leading = sum(1 for r in moves if not sort_keys[r["dealer_id"]][0] or not sort_keys[r["dealer_id"]][1])
+    moves[leading:leading] = overdue
+    moves += [entry for _, entry in task_rows if entry not in overdue]
+    result["your_move_shown"] = max(_ROWS_SHOWN, leading + len(overdue))
     return result
 
 

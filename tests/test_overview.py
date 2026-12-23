@@ -156,5 +156,81 @@ class GroupTests(OverviewTestCase):
         self.assertNotIn("31,000", " ".join(steps))
 
 
+class RoundFourTests(OverviewTestCase):
+    current_round = 4
+
+    def test_the_visit_is_the_first_row_and_the_first_step_of_its_dealer(self):
+        self.offer(ALPHA, 28000)
+        self.offer(ALPHA, 32000, vehicle="lx")
+        self.offer(BETA, 31000, vehicle="lx")
+        self.offer(GAMMA, 33000)
+        self.message(GAMMA, "out", "2027-03-01", "3", purpose="price_request")
+        self.message(GAMMA, "in", "2027-03-02", "3")
+        overview = self.overview()
+        first = overview["your_move"][0]
+        self.assertEqual((first["dealer_id"], first["kind"]), (ALPHA, "buyers_order"))
+        self.assertIn("Counter missed in round 2", " ".join(first["more"]))
+        self.assertEqual(self.ids("your_move"), [ALPHA, GAMMA])
+
+
+class TaskTests(OverviewTestCase):
+    def test_a_task_does_not_hide_a_reply_that_is_owed(self):
+        self.ws.set_setting("rounds.current", 3)
+        self.message(ALPHA, "out", "2027-03-05", "3")
+        self.message(ALPHA, "in", "2027-03-06", "3")
+        self.task(ALPHA, "Look up their reviews")
+        self.assertEqual(self.row(ALPHA)["step"], "Reply to them.")
+        self.assertEqual(self.row(ALPHA)["more"], ["Your task: Look up their reviews."])
+
+    def test_a_due_task_of_a_declined_dealer_is_a_row_and_not_also_a_name(self):
+        self.ws.update_row("dealers", ALPHA, {"status": "declined"})
+        self.task(ALPHA, "Get the deposit back", "2027-03-01")
+        self.assertEqual(self.row(ALPHA)["step"], "Your task: Get the deposit back, due Mar 1.")
+        self.assertEqual(self.row(ALPHA)["kind"], "task")
+        self.assertEqual(self.overview()["declined"], [])
+
+    def test_tasks_without_a_dealer_show_when_due_dated_ones_first(self):
+        self.task(title="Undated")
+        self.task(title="Far off", due="2027-09-01")
+        self.task(title="Soon", due="2027-03-12")
+        steps = [r["step"] for r in self.overview()["your_move"] if not r["dealer_id"]]
+        self.assertEqual(steps, ["Soon, due Mar 12.", "Undated."])
+
+    def test_an_overdue_task_is_never_behind_show_more(self):
+        for number in range(9):
+            self.ws.add_row("dealers", {"name": f"Extra {number}"})
+        self.offer(ALPHA, 30000)
+        self.offer(BETA, 31000)
+        self.task(title="Late", due="2027-03-01")
+        overview = self.overview()
+        steps = [r["step"] for r in overview["your_move"]]
+        self.assertLess(steps.index("Late, due Mar 1."), overview["your_move_shown"])
+        self.assertEqual(overview["your_move"][0]["kind"], "counter")
+
+
+class WordingTests(OverviewTestCase):
+    def test_the_counter_step_asks_about_financing_when_next_does(self):
+        self.offer(ALPHA, 30000)
+        self.offer(BETA, 31000)
+        self.offer(BETA, 30800, "")
+        self.assertIn("Also ask whether", self.actions(BETA)["counter"]["text"])
+        self.assertEqual(
+            self.row(BETA)["step"], "Counter: ask them to beat $30,000. Also ask about financing."
+        )
+
+    def test_only_the_first_price_request_looks_for_a_round_one_draft(self):
+        self.offer(ALPHA, 30000)
+        self.offer(BETA, 31000)
+        self.assertEqual(self.row(BETA)["draft_rounds"], [2])
+        self.assertEqual(self.row(GAMMA)["draft_rounds"], [2, 1])
+
+    def test_the_latest_message_is_picked_in_log_order(self):
+        self.message(ALPHA, "out", "2027-03-01")
+        self.message(ALPHA, "in", "2027-03-09")
+        self.message(ALPHA, "out", "", purpose="price_request")
+        self.message(ALPHA, "out", "2027-03-05", purpose="counter")
+        self.assertTrue(self.row(ALPHA)["step"].startswith("Asked for a price."))
+
+
 if __name__ == "__main__":
     unittest.main()

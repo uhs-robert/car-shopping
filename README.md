@@ -74,7 +74,7 @@ The flow: write a draft with `carshop drafts new <dealer id>`, edit the file you
 
 The Overview page answers what to do now. A strip on top has the days left, the round and, per car, the top price of its Offers table with its distance from your target. A price nobody can cite says why, and which one to cite instead. "Advance to round" appears there once the round is complete or overdue; Settings can change the round at any time.
 
-Below it each dealer is listed once. "Your move" has the dealers you owe a message or have a due task for, counters first and then whoever has waited longest, each with its next step, any others behind "1 more", and a link to the unsent draft for it (Visit mode for the round 4 visit). "Waiting on them" and "On hold" follow. Declined and uncontacted dealers are only named. The full instructions and every task stay on the Actions page.
+Below it each dealer is listed once. "Your move" has the dealers you owe a message or have a due task for, and your own due tasks: in round 4 the visit first, then counters, overdue tasks and whoever has waited longest. Each row has its next step, any others behind "1 more", and a link to the unsent draft for it (Visit mode for the visit), which reads "Check draft: price changed" when the draft names other amounts than the step. "Waiting on them" and "On hold" follow. Declined and uncontacted dealers are only named, except a declined one with a due task. The full instructions and every task stay on the Actions page.
 
 ## Offers
 
