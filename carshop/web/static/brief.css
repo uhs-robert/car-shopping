@@ -28,8 +28,9 @@ h2 i { font-style: normal; background: #000; color: #fff; width: .27in; height: 
 table { margin-top: .06in; border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 13pt; }
 td, th { border: 1pt solid #000; height: .33in; padding: 0 .07in; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 th { font-size: 11pt; height: .22in; }
-th:nth-child(2) { width: .94in; }
-th:nth-child(3) { width: .8in; }
+/* Any wider and "Price before discounts" is cut off on a sheet with few lines. */
+th:nth-child(2) { width: .9in; }
+th:nth-child(3) { width: .72in; }
 td:nth-child(2) { text-align: right; font-weight: 700; }
 tr.total td { border-top: 2.5pt solid #000; font-weight: 700; }
 .tight td { height: .24in; font-size: 11.5pt; line-height: 1.1; }
