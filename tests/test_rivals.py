@@ -150,7 +150,7 @@ class VisitRoundTests(RivalTestCase):
         for label, offers in (
             ("nothing written", []),
             ("add-on quote only", [with_add_ons]),
-            ("add-on quote and a lower total", [with_add_ons, {"otd": 29500, "otd_kind": "advertised"}]),
+            ("add-on quote and a lower total", [with_add_ons, {"otd": 29500, "otd_kind": ""}]),
         ):
             with self.subTest(label):
                 ids = [self.offer(ALPHA, **fields)["id"] for fields in offers]
