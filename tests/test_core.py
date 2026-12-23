@@ -350,6 +350,19 @@ class DealerDiscountTests(unittest.TestCase):
     def test_marks(self):
         found = analysis.dealer_discount(self.base)
         self.assertEqual((found["may_include_rebates"], found["dealer_msrp"]), (False, False))
+        # Part of the gap from MSRP has no line, and a rebate of nothing does not explain it.
+        for sale, incentives, otd in (
+            ("27000", "Dealer discount:1000", "29000"),
+            ("28000", "Dealer discount:1000", "29000"),
+            ("28000", "Rebate:0", "30000"),
+            ("28000", "Dealer discount:0", "30000"),
+        ):
+            with self.subTest(sale=sale, incentives=incentives):
+                quote = {**self.base, "sale_price": sale, "incentives": incentives, "otd": otd}
+                self.assertTrue(analysis.dealer_discount(quote)["may_include_rebates"])
+        # Here the dealer's own line accounts for the whole gap.
+        listed = {**self.base, "incentives": "Dealer discount:1000", "otd": "31000"}
+        self.assertFalse(analysis.dealer_discount(listed)["may_include_rebates"])
         bare = {**self.base, "msrp_source": "quoted", "incentives": "", "otd": "31000"}
         found = analysis.dealer_discount(bare)
         self.assertEqual((found["may_include_rebates"], found["dealer_msrp"]), (True, True))
@@ -361,11 +374,25 @@ class DealerDiscountTests(unittest.TestCase):
             "no total": {"otd": ""},
             "lines do not add up": {"otd": "31700"},
             "an estimate": {"otd_kind": "estimate"},
-            "at msrp": {"sale_price": "30000", "incentives": "", "otd": "32000"},
-            "over msrp": {"sale_price": "31000", "incentives": "", "otd": "33000"},
+            "an advertised price": {"otd_kind": "advertised"},
         }.items():
             with self.subTest(name):
                 self.assertIsNone(self.figure(**changes))
+
+    def test_nothing_taken_off_is_said_only_when_the_lines_settle_it(self):
+        for sale, incentives, otd, said in (
+            ("30000", "", "32000", True),
+            ("31000", "", "33000", True),
+            ("30000", "Rebate:1500", "30500", True),
+            ("30000", "Dealer discount:0", "32000", True),
+            ("30000", "Manager discount:1500", "30500", False),
+            ("30000", "Dealer discounts:1500", "30500", False),
+            ("31500", "Dealer discount:1000", "32500", False),
+        ):
+            with self.subTest(sale=sale, incentives=incentives):
+                quote = {**self.base, "sale_price": sale, "incentives": incentives, "otd": otd}
+                found = analysis.dealer_discount(quote)
+                self.assertEqual(found and (found["amount"], found["rating"]), (None, None) if said else None)
 
 
 class PriceReadingTests(unittest.TestCase):

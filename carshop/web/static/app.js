@@ -165,7 +165,8 @@ const price_button = (id, text) => `<button class="price_link" data-edit="offers
 function dealer_discount_html(discount) {
   if (!discount) return "";
   const marks = [discount.dealer_msrp ? "dealer's MSRP" : "", discount.may_include_rebates ? "may include rebates" : ""].filter(Boolean);
-  return `<div class="small">Dealer discount ${money(discount.amount)} (${discount.pct.toFixed(1)}%), ${esc(discount.rating)}</div>${marks.length ? `<div class="small muted">${marks.join(", ")}</div>` : ""}`;
+  const words = discount.rating ? `Dealer discount ${money(discount.amount)} (${discount.pct.toFixed(1)}%), ${esc(discount.rating)}` : "No dealer discount";
+  return `<div class="small">${words}</div>${marks.length ? `<div class="small muted">${marks.join(", ")}</div>` : ""}`;
 }
 
 function quote_html(quote, index) {
