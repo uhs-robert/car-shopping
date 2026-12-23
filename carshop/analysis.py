@@ -1149,7 +1149,9 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
         "vehicles": list(vehicles.values()),
         "dealers": dealers,
         "offers": analyzed,
-        "board": offer_board(analyzed, dealers, vehicles, waiting, config["preferences"]),
+        "board": offer_board(
+            analyzed, dealers, vehicles, waiting, config["preferences"], config["payment_plan"]
+        ),
         "trade_offers": rows["trade_offers"],
         "messages": rows["messages"],
         "tasks": rows["tasks"],
@@ -1204,7 +1206,7 @@ def _cell_order(offer: dict) -> tuple[int, float]:
     return rank, offer["otd_number"]
 
 
-def _board_cell(quotes: list[dict], preferences: dict) -> list[dict]:
+def _board_cell(quotes: list[dict], preferences: dict, payment_plan: dict) -> list[dict]:
     """The prices of one car on one financing condition, the one the row goes by first."""
     quotes = sorted(quotes, key=_cell_order)
     apr_choices = {
@@ -1234,6 +1236,10 @@ def _board_cell(quotes: list[dict], preferences: dict) -> list[dict]:
                 "apr": offer["apr"] if len(apr_choices) > 1 and _is_itemized_total(offer) else "",
                 "add_ons": add_ons,
                 "dealer_discount": offer["dealer_discount"],
+                # Only here and in `status`: the offer rows also feed drafts and the visit page.
+                "loan_sentences": loan_sentences(loan_terms(offer, payment_plan))
+                if offer["financing"] == "with"
+                else [],
                 "car_sold": offer["car_sold"],
                 "expiry": offer["expiry"],
                 "expired": offer["expired"],
@@ -1244,12 +1250,12 @@ def _board_cell(quotes: list[dict], preferences: dict) -> list[dict]:
     return cell
 
 
-def _board_line(quotes: list[dict], vehicle: dict | None, preferences: dict) -> dict:
+def _board_line(quotes: list[dict], vehicle: dict | None, preferences: dict, payment_plan: dict) -> dict:
     """One car at one dealer: its cells, and how solid, how long and how far from target each of the
     prices the row goes by is. `price` is the lowest of those, None when every quote is outdated;
     `firm` says that it is an itemized or written total."""
     cells = {
-        condition: _board_cell([o for o in quotes if o["financing"] == condition], preferences)
+        condition: _board_cell([o for o in quotes if o["financing"] == condition], preferences, payment_plan)
         for condition in _CONDITIONS
     }
     leading = [(c, cell[0]) for c, cell in cells.items() if cell and not cell[0]["outdated"]]
@@ -1303,6 +1309,7 @@ def offer_board(
     vehicles: dict[str, dict],
     waiting: dict[str, dict],
     preferences: dict,
+    payment_plan: dict,
 ) -> dict:
     """What the Offers page shows, so that it has one definition and is tested.
 
@@ -1329,7 +1336,7 @@ def offer_board(
                 if len(cars) < 2
                 else [[o for o in quotes if o["car_id"] == car] for car in [*cars, ""]]
             )
-            lines = [_board_line(g, vehicles.get(vehicle_id), preferences) for g in groups if g]
+            lines = [_board_line(g, vehicles.get(vehicle_id), preferences, payment_plan) for g in groups if g]
             # A car with only a spoken or advertised price never leads over one with a written price.
             lines.sort(key=lambda line: (not line["firm"], _lowest_first(line["price"])))
             rows.append(
@@ -1716,6 +1723,111 @@ def dealer_discount(offer: dict) -> dict | None:
         rating = "strong" if pct > DEALER_DISCOUNT_STRONG_OVER else "fair"
     unlisted = gap > ROUNDING_SLACK and not any(line["amount"] > 0 for line in other_lines)
     return {**found, "amount": amount, "pct": pct, "rating": rating, "may_include_rebates": unlisted}
+
+
+def loan_terms(offer: dict, payment_plan: dict) -> dict:
+    """The loan behind a financed price, as recorded, and what it costs under the buyer's own plan.
+
+    {apr, months, min_financed, payoff_after_months, not_recorded, not_confirmed, estimate}. A term
+    is None when blank, since a recorded 0 is an answer. estimate is {borrowed, payoff_month,
+    interest, real_total, min_above_total, fee_not_included}, or None without an APR, a length, a
+    total and both plan settings. The estimate gives the buyer's plan away, so it belongs only where
+    the buyer alone reads.
+    """
+    apr = to_number(offer.get("apr"))
+    months = to_number(offer.get("term_months"))
+    # A loan of no months is a typo rather than an answer.
+    months = int(months) if months is not None and months > 0 else None
+    minimum = to_number(offer.get("min_financed"))
+    required_payments = to_number(offer.get("payoff_after_months"))
+    required_payments = None if required_payments is None else int(required_payments)
+    terms = {
+        "apr": apr,
+        "months": months,
+        "min_financed": minimum,
+        "payoff_after_months": required_payments,
+        "not_recorded": [name for name, value in (("APR", apr), ("length", months)) if value is None],
+        "not_confirmed": [
+            name
+            for name, value in (("minimum financed", minimum), ("early payoff", required_payments))
+            if value is None
+        ],
+        "estimate": None,
+    }
+    total = to_number(offer.get("otd"))
+    down_payment = to_number(payment_plan.get("down_payment"))
+    planned_month = to_number(payment_plan.get("payoff_months"))
+    if None in (apr, months, total, down_payment, planned_month) or apr < 0:
+        return terms
+    borrowed = min(total, max(total - down_payment, minimum or 0, 0))
+    payoff_month = min(months, max(int(planned_month), required_payments or 0, 0))
+    interest = round(_interest_paid(borrowed, apr / 1200, months, payoff_month))
+    terms["estimate"] = {
+        "borrowed": round(borrowed, 2),
+        "payoff_month": payoff_month,
+        "interest": interest,
+        "real_total": round(total + interest, 2),
+        "min_above_total": minimum is not None and minimum > total,
+        # The offer records only that there is a fee, never its amount.
+        "fee_not_included": offer.get("prepayment_penalty") == "yes"
+        and payoff_month < months
+        and borrowed > 0,
+    }
+    return terms
+
+
+def _interest_paid(borrowed: float, monthly_rate: float, months: int, payoff_month: int) -> float:
+    """Interest on regular monthly payments up to `payoff_month`, when the rest is paid off at once."""
+    if monthly_rate == 0 or borrowed == 0:
+        return 0.0
+    payment = borrowed * monthly_rate / (1 - (1 + monthly_rate) ** -months)
+    balance = payment * (1 - (1 + monthly_rate) ** -(months - payoff_month)) / monthly_rate
+    return payoff_month * payment - (borrowed - balance)
+
+
+def loan_sentences(terms: dict) -> list[str]:
+    """loan_terms in words, so that the Offers page and `status` say the same thing."""
+    apr, months = terms["apr"], terms["months"]
+    minimum, required_payments = terms["min_financed"], terms["payoff_after_months"]
+    if apr is None:
+        parts = ["APR and length not recorded" if months is None else f"APR not recorded, {months} months"]
+    elif months is None:
+        parts = [f"{apr:g}%, length not recorded"]
+    else:
+        parts = [f"{apr:g}% for {months} months"]
+    if minimum is not None:
+        parts.append(f"{dollars(minimum)} minimum financed" if minimum else "no minimum financed")
+    if required_payments is not None:
+        parts.append(
+            f"early payoff after {_months(required_payments)}"
+            if required_payments
+            else "early payoff any time"
+        )
+    sentences = [", ".join(parts) + "."]
+
+    estimate = terms["estimate"]
+    if estimate:
+        if not estimate["borrowed"]:
+            when = "with nothing to borrow"
+        elif estimate["payoff_month"]:
+            when = f"if paid off after {_months(estimate['payoff_month'])}"
+        else:
+            when = "if paid off right away"
+        sentences.append(
+            f"Interest about {dollars(estimate['interest'])} {when}, "
+            f"real total about {dollars(estimate['real_total'])}."
+        )
+        if estimate["min_above_total"]:
+            sentences.append("The minimum is above this total, so only the total is counted.")
+        if estimate["fee_not_included"]:
+            sentences.append("Early payoff fee not included.")
+    if terms["not_confirmed"]:
+        sentences.append(f"Not confirmed: {', '.join(terms['not_confirmed'])}.")
+    return sentences
+
+
+def _months(count: int) -> str:
+    return f"{count} month" if count == 1 else f"{count} months"
 
 
 def lines_total(lines: list[dict]) -> float:

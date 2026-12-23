@@ -89,6 +89,9 @@ def cmd_status(args) -> int:
             print(f"        ! {o['msrp_note']}")
         if o["car_sold"]:
             print(f"        ! {analysis.SOLD_WARNING}")
+        if o["financing"] == "with":
+            terms = analysis.loan_terms(o, state["config"]["payment_plan"])
+            print(f"        {' '.join(analysis.loan_sentences(terms))}")
         if o["expired"]:
             print(f"        ! Expired {o['expiry']}")
         if o["outdated_by"]:

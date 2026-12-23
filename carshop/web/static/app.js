@@ -188,6 +188,7 @@ function quote_html(quote, index) {
   return `<div class="quote${under ? " under" : ""}${quote.outdated ? " outdated" : ""}">
     <div>${price_button(quote.id, money(quote.otd))} <span class="small muted">${beside}</span></div>
     ${dealer_discount_html(quote.dealer_discount)}
+    ${quote.loan_sentences.length ? `<div class="small loan">${quote.loan_sentences.map(esc).join(" ")}</div>` : ""}
     <div class="small muted">${vin}</div>${tags ? `<div>${tags}</div>` : ""}${quote.note ? `<div class="small muted">${esc(quote.note)}</div>` : ""}</div>`;
 }
 
@@ -504,9 +505,9 @@ const views = {
 
   settings() {
     const c = state.config;
-    const section = (name) => `<div class="card"><h2 style="margin-top:0">${esc(name)}</h2><div class="form_grid">${Object.keys(schema.config[name]).map((key) => setting_input(name, key, c[name][key])).join("")}</div></div>`;
+    const section = (name, about = "") => `<div class="card"><h2 style="margin-top:0">${esc(name.replace(/_/g, " "))}</h2>${about ? `<p class="small muted">${esc(about)}</p>` : ""}<div class="form_grid">${Object.keys(schema.config[name]).map((key) => setting_input(name, key, c[name][key])).join("")}</div></div>`;
     return `<h1>Settings</h1>
-    <form id="settings_form"><div id="settings_errors"></div>${section("buyer")}${section("preferences")}${section("rounds")}
+    <form id="settings_form"><div id="settings_errors"></div>${section("buyer")}${section("preferences")}${section("payment_plan", "Private. Used for the interest estimate on Offers and in the terminal; never put in drafts, visit pages or cheatsheets.")}${section("rounds")}
     <button class="primary" type="submit">Save settings</button> <span id="settings_saved" class="muted"></span></form>
     <h2>Vehicles</h2><div class="toolbar"><span class="muted">Target and walk-away OTD drive the colors on the offers page.</span><span class="spacer"></span><button class="primary" data-add="vehicles">Add vehicle</button></div>
     ${table_html("vehicles", ["Id", "Vehicle", "Rank", "Base MSRP", "Target OTD", "Walk-away OTD", ""], state.vehicles.map((v) => [v.id, vehicle_label(v.id), v.rank, num(money(v.base_msrp), number_or_null(v.base_msrp)), num(money(v.target_otd), number_or_null(v.target_otd)), num(money(v.walk_away_otd), number_or_null(v.walk_away_otd)), raw(row_buttons("vehicles", v.id))]))}

@@ -57,6 +57,7 @@ pre.wrap { white-space: pre-wrap; margin: 0; font: inherit; }
 .offer_table .dealer, .offer_table .reply { white-space: nowrap; }
 .offer_table .line_break { display: none; }
 .quote { white-space: nowrap; }
+.quote .loan { white-space: normal; max-width: 17rem; }
 .quote + .quote { margin-top: .3rem; }
 .quote a.vin { color: inherit; }
 .quote.under { padding-left: .6rem; border-left: 2px solid var(--line); }
@@ -108,6 +109,7 @@ details.card { scroll-margin-top: 4rem; }
   .offer_table .reply { order: 1; }
   .offer_table .line_break { display: block; border-top: 1px solid var(--line); margin-top: .3rem; }
   .quote { white-space: normal; }
+  .quote .loan { max-width: none; }
   .quote.under { border-left: 0; padding-left: 0; }
   button.price_link { min-height: 36px; }
   body { font-size: 16px; }

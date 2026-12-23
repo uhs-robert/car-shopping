@@ -1,10 +1,10 @@
-id,dealer_id,vehicle_id,round,date,vin,msrp,msrp_source,advertised_price,sale_price,tax,fees,incentives,add_ons,otd,otd_kind,buyers_order,payment_method,apr,term_months,prepayment_penalty,days_on_lot,mail_id,expiry,notes
-o1,riverbend-kia,sportage,1,2026-12-08,5XYEXAMPLE0000001,33200,sticker,32400,30150,2100,Doc fee:85; Title and registration:310,Conquest rebate:500,,32145,itemized,yes,dealer_financing,5.90,,,42,,2026-12-31,Signed buyer's order with VIN
-o2,riverbend-kia,sportage,2,2026-12-17,,33200,quoted,,,,,,,31890,itemized,no,cash,,,,42,,,
-o3,lakeside-hyundai,tucson,1,2026-12-09,5NMEXAMPLE0000002,31800,quoted,30900,31300,1000,Doc fee:286,Dealer discount:500,Nitrogen tires:299; Paint protection:795,33180,itemized,no,cash,,,,18,,2026-12-19,
-o4,harbor-kia,sportage,1,2026-12-10,5XYEXAMPLE0000003,33200,quoted,31500,,,,,,,advertised,no,,,,,95,,,
-o5,summit-motors,sportage,1,2026-12-11,5XYEXAMPLE0000001,33200,quoted,,,,,,,32500,estimate,no,,,,,,,,
-o6,fairview-hyundai,tucson,1,2026-12-16,5NMEXAMPLE0000007,31800,quoted,,29800,1800,Doc fee:390,,,31990,itemized,no,cash,,,,,,,
-o7,riverbend-kia,sportage,1,2026-12-08,5XYEXAMPLE0000001,33200,sticker,,,,,,,32640,itemized,no,dealer_financing,3.90,,,,,2026-12-31,
-o8,fairview-hyundai,tucson,1,2026-12-16,5NMEXAMPLE0000006,32400,quoted,,,,,,,32350,itemized,no,cash,,,,,,,
-o9,fairview-hyundai,tucson,2,2026-12-18,5NMEXAMPLE0000006,32400,quoted,,,,,,,31700,,no,cash,,,,,,,"Total only, sent by email"
+id,dealer_id,vehicle_id,round,date,vin,msrp,msrp_source,advertised_price,sale_price,tax,fees,incentives,add_ons,otd,otd_kind,buyers_order,payment_method,apr,term_months,prepayment_penalty,min_financed,payoff_after_months,days_on_lot,mail_id,expiry,notes
+o1,riverbend-kia,sportage,1,2026-12-08,5XYEXAMPLE0000001,33200,sticker,32400,30150,2100,Doc fee:85; Title and registration:310,Conquest rebate:500,,32145,itemized,yes,dealer_financing,5.90,60,,15000,6,42,,2026-12-31,Signed buyer's order with VIN
+o2,riverbend-kia,sportage,2,2026-12-17,,33200,quoted,,,,,,,31890,itemized,no,cash,,,,,,42,,,
+o3,lakeside-hyundai,tucson,1,2026-12-09,5NMEXAMPLE0000002,31800,quoted,30900,31300,1000,Doc fee:286,Dealer discount:500,Nitrogen tires:299; Paint protection:795,33180,itemized,no,cash,,,,,,18,,2026-12-19,
+o4,harbor-kia,sportage,1,2026-12-10,5XYEXAMPLE0000003,33200,quoted,31500,,,,,,,advertised,no,,,,,,,95,,,
+o5,summit-motors,sportage,1,2026-12-11,5XYEXAMPLE0000001,33200,quoted,,,,,,,32500,estimate,no,,,,,,,,,,
+o6,fairview-hyundai,tucson,1,2026-12-16,5NMEXAMPLE0000007,31800,quoted,,29800,1800,Doc fee:390,,,31990,itemized,no,cash,,,,,,,,,
+o7,riverbend-kia,sportage,1,2026-12-08,5XYEXAMPLE0000001,33200,sticker,,,,,,,32640,itemized,no,dealer_financing,3.90,,,,,,,2026-12-31,
+o8,fairview-hyundai,tucson,1,2026-12-16,5NMEXAMPLE0000006,32400,quoted,,,,,,,32350,itemized,no,cash,,,,,,,,,
+o9,fairview-hyundai,tucson,2,2026-12-18,5NMEXAMPLE0000006,32400,quoted,,,,,,,31700,,no,cash,,,,,,,,,"Total only, sent by email"

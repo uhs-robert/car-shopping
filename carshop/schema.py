@@ -132,6 +132,8 @@ TABLES: dict[str, Table] = {
                 _f("apr", MONEY),
                 _f("term_months", INT),
                 _f("prepayment_penalty", YESNO),
+                _f("min_financed", MONEY),
+                _f("payoff_after_months", INT),
                 _f("days_on_lot", INT),
                 _f("mail_id"),
                 _f("expiry", DATE),
@@ -262,6 +264,11 @@ CONFIG_FIELDS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "payment_methods": (LIST, PAYMENT_METHODS),
         "exclude_add_ons": (YESNO, ()),
     },
+    # Private to the buyer: nothing a salesperson can see may carry these or a figure made from them.
+    "payment_plan": {
+        "down_payment": (MONEY, ()),
+        "payoff_months": (INT, ()),
+    },
     "rounds": {
         "current": (INT, ()),
         "due_1": (DATE, ()),
@@ -281,6 +288,7 @@ DEFAULT_CONFIG = {
         "current_vehicle": "",
     },
     "preferences": {"payment_methods": list(PAYMENT_METHODS), "exclude_add_ons": "yes"},
+    "payment_plan": {"down_payment": "", "payoff_months": ""},
     "rounds": {"current": 1, "due_1": "", "due_2": "", "due_3": "", "due_4": ""},
 }
 
@@ -419,6 +427,9 @@ def _check_offer_fields(clean: dict[str, str], errors: list[str]) -> None:
                 normalize_money(amount)
             except ValueError:
                 errors.append(f"{name} entry {item!r} needs a numeric amount after the colon")
+    for name in ("min_financed", "payoff_after_months"):
+        if clean[name].startswith("-"):
+            errors.append(f"{name} cannot be negative")
 
 
 def _check_picture_fields(clean: dict[str, str], errors: list[str]) -> None:
@@ -509,6 +520,8 @@ def validate_config_value(section: str, key: str, raw) -> object:
         value = _check_value(f"{section}.{key}", kind, choices, text)
     except ValueError as exc:
         raise ValidationError([str(exc)]) from None
+    if section == "payment_plan" and value.startswith("-"):
+        raise ValidationError([f"{section}.{key} cannot be negative"])
     if kind == INT and value != "":
         number = int(value)
         if (section, key) == ("rounds", "current") and number not in ROUNDS:

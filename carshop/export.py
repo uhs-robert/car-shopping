@@ -70,8 +70,9 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
     about financing beside a price new on their paper and beside a price to beat that is shown),
     best_competing {otd, vehicle_id, citable, sold, on_screen} or None (the lowest price on the same car
     that needs no financing; on_screen is false when it is above a price of their own, add-ons taken off), incentives (checklist), messages,
-    trade {best, net_cost_best_offer}, tactics, phone_scripts, visit_lines, visit_replies,
-    cheatsheet (see build_cheatsheet).
+    trade {best, net_cost_best_offer}, round (the current one), current_vehicle, tactics,
+    phone_scripts, visit_lines, visit_replies, cheatsheet (see build_cheatsheet). The visit page reads
+    only this, never the state, which holds the buyer's private payment plan.
     """
     state = analysis.build_state(ws, today)
     dealer = next((d for d in state["dealers"] if d["id"] == dealer_id), None)
@@ -138,6 +139,8 @@ def visit_brief(ws: Workspace, dealer_id: str, today: date | str | None = None) 
         "incentives": analysis.incentive_checklist(dealer),
         "messages": [m for m in state["messages"] if m["dealer_id"] == dealer_id],
         "trade": state["trade"],
+        "round": state["round"]["current"],
+        "current_vehicle": state["config"]["buyer"]["current_vehicle"],
         "tactics": data.get("tactics", []),
         "phone_scripts": data.get("phone_scripts", []),
         "visit_lines": data.get("visit_lines", {}),
