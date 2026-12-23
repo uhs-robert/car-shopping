@@ -137,6 +137,61 @@ class VisitRoundTests(RivalTestCase):
             "$31,000.00 (without financing through the dealer who quoted it)", self.context(ALPHA)["draft"]
         )
 
+    def assert_names_no_price(self, context):
+        self.assertIn("complete written quote with no add-ons", context["draft"])
+        self.assertNotIn(draft.NO_CITABLE, context["draft"])
+        self.assertNotIn("$", context["draft"])
+        self.assertIn(
+            "There is no price to cite to this dealer; do not cite any number.", context["warnings"]
+        )
+
+    def test_with_no_clear_written_price_the_follow_up_asks_for_one(self):
+        with_add_ons = {"otd": 30000, "add_ons": "Tint:1000"}
+        for label, offers in (
+            ("nothing written", []),
+            ("add-on quote only", [with_add_ons]),
+            ("add-on quote and a lower total", [with_add_ons, {"otd": 29500, "otd_kind": "advertised"}]),
+        ):
+            with self.subTest(label):
+                ids = [self.offer(ALPHA, **fields)["id"] for fields in offers]
+                self.assert_names_no_price(self.context(ALPHA))
+                for offer_id in ids:
+                    self.ws.delete_row("offers", offer_id)
+
+    def test_a_clean_quote_is_not_named_over_a_lower_quote_with_add_ons(self):
+        for clean, with_add_ons in (
+            ("cash", "cash"),
+            ("cash", "dealer_financing"),
+            ("dealer_financing", "cash"),
+        ):
+            with self.subTest(clean=clean, with_add_ons=with_add_ons):
+                ids = [
+                    self.offer(ALPHA, 30000, clean, vin="5XYEXAMPLE0000001")["id"],
+                    self.offer(ALPHA, 29500, with_add_ons, vin="5XYEXAMPLE0000002", add_ons="Tint:1000")[
+                        "id"
+                    ],
+                ]
+                self.assertIsNone(self.step(ALPHA)["hold"])
+                self.assert_names_no_price(self.context(ALPHA))
+                for offer_id in ids:
+                    self.ws.delete_row("offers", offer_id)
+
+    def test_a_clean_quote_that_replaces_the_one_with_add_ons_is_named(self):
+        vin = "5XYEXAMPLE0000001"
+        self.offer(ALPHA, 29500, add_ons="Tint:1000", vin=vin, date="2027-03-01")
+        self.offer(ALPHA, 30000, vin=vin, date="2027-03-05")
+        self.assertIn("$30,000.00", self.context(ALPHA)["draft"])
+
+    def test_an_older_workspace_gets_the_packaged_no_price_follow_up(self):
+        self.ws.template_path("round-4").write_text("Their own follow-up {{best_otd}}", encoding="utf-8")
+        self.ws.template_path("round-4-no-price").unlink(missing_ok=True)
+        self.assert_names_no_price(self.context(ALPHA))
+        self.offer(ALPHA, 30000)
+        self.assertIn("Their own follow-up $30,000.00", self.context(ALPHA)["draft"])
+
+    def test_a_new_workspace_gets_its_own_copy_of_the_no_price_follow_up(self):
+        self.assertTrue(self.ws.template_path("round-4-no-price").is_file())
+
 
 class FinancingTests(RivalTestCase):
     def test_both_prices_are_cited_with_their_condition(self):
