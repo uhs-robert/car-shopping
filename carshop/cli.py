@@ -42,8 +42,12 @@ def cmd_init(args) -> int:
 def _dealer_discount_words(discount: dict | None) -> tuple[str, str]:
     """The figure and its caveats, apart so that the figure keeps to its column."""
     if discount is None:
-        return "n/a", ""
-    words = f"{analysis.dollars(discount['amount'])} ({discount['pct']:.1f}%), {discount['rating']}"
+        return "dealer discount n/a", ""
+    words = (
+        f"dealer discount {analysis.dollars(discount['amount'])} ({discount['pct']:.1f}%), {discount['rating']}"
+        if discount["rating"]
+        else "no dealer discount"
+    )
     marks = [
         mark
         for mark, on in (
@@ -76,7 +80,7 @@ def cmd_status(args) -> int:
         marker = "*" if o["id"] == state["best"]["overall_citable"] else " "
         print(
             f" {marker}{o['id']:<5}{dealers.get(o['dealer_id'], o['dealer_id']):<26}{_money(o['otd_number']):>12}"
-            f"  dealer discount {discount:<24}{o['citable']:<8}{o['target_status']}"
+            f"  {discount:<40}{o['citable']:<8}{o['target_status']}"
             + (f"  ({v['model']})" if v else "")
             + ("  needs their financing" if o["financing"] == "with" else "")
             + (f"  [{marks}]" if marks else "")

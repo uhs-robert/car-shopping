@@ -162,6 +162,10 @@ class DealerDiscountTests(BoardTestCase):
         self.assertIn("[dealer's MSRP, may include rebates]", out)
         self.assertNotIn("off MSRP", out)
 
+    def test_status_says_when_the_dealer_took_nothing_off(self):
+        self.offer(BETA, 32000, msrp="30000", sale_price="30000", tax="2000")
+        self.assertIn("no dealer discount", self.output("status"))
+
 
 class NewerTotalTests(BoardTestCase):
     def setUp(self):

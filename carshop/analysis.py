@@ -1679,32 +1679,43 @@ def quote_lines(offer: dict) -> list[dict]:
 
 def dealer_discount(offer: dict) -> dict | None:
     """What the dealer took off MSRP themselves, before maker rebates: {amount, pct, rating,
-    may_include_rebates, dealer_msrp}. None without a written price whose lines add up and an MSRP,
-    or when the dealer took nothing off. pct is rounded as shown and rating is "weak", "fair" or
-    "strong". may_include_rebates: no discount line says how much of the gap is rebates.
-    dealer_msrp: the MSRP was not read from the window sticker."""
+    may_include_rebates, dealer_msrp}. pct is rounded as shown and rating is "weak", "fair" or
+    "strong"; all three are None when the dealer took nothing off. may_include_rebates: the gap from
+    MSRP may hold rebates, as no rebate line says otherwise. dealer_msrp: the MSRP was not read from
+    the window sticker. The whole result is None when the quote cannot tell: no MSRP, no written
+    price whose lines add up, or lines that leave it open whether the dealer took something off."""
     msrp = to_number(offer.get("msrp"))
     if not msrp or not is_written_quote(offer) or price_reading(offer) is None:
         return None
     lines = quote_lines(offer)
-    discount_lines = [line for line in lines if line["category"] == "incentive"]
-    dealers_own = sum(line["amount"] for line in discount_lines if _norm(line["label"]) in DEALER_DISCOUNT_LABELS)
+    dealer_lines, other_lines = [], []
+    for line in lines:
+        if line["category"] == "incentive":
+            is_dealers = _norm(line["label"]) in DEALER_DISCOUNT_LABELS
+            (dealer_lines if is_dealers else other_lines).append(line)
     # The price line leads and, after quote_lines, is the one before any discount line.
-    amount = round(msrp - lines[0]["amount"] + dealers_own, 2)
+    gap = msrp - lines[0]["amount"]
+    amount = round(gap + sum(line["amount"] for line in dealer_lines), 2)
+    found = {
+        "amount": None,
+        "pct": None,
+        "rating": None,
+        "may_include_rebates": False,
+        "dealer_msrp": offer.get("msrp_source") != "sticker",
+    }
     if amount <= 0:
-        return None
+        # A "Manager discount" may well be the dealer's money, so "nothing off" could be untrue.
+        unsure = any(line["amount"] > 0 for line in dealer_lines) or any(
+            "discount" in _norm(line["label"]) for line in other_lines
+        )
+        return None if unsure else found
     pct = round(amount / msrp * 100, 1)
     if pct < DEALER_DISCOUNT_FAIR_FROM:
         rating = "weak"
     else:
         rating = "strong" if pct > DEALER_DISCOUNT_STRONG_OVER else "fair"
-    return {
-        "amount": amount,
-        "pct": pct,
-        "rating": rating,
-        "may_include_rebates": not discount_lines,
-        "dealer_msrp": offer.get("msrp_source") != "sticker",
-    }
+    unlisted = gap > ROUNDING_SLACK and not any(line["amount"] > 0 for line in other_lines)
+    return {**found, "amount": amount, "pct": pct, "rating": rating, "may_include_rebates": unlisted}
 
 
 def lines_total(lines: list[dict]) -> float:
