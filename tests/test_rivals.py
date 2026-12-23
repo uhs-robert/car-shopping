@@ -849,6 +849,24 @@ class VisitFinancingTests(RivalTestCase):
                         self.assertEqual(result["limits"]["beat"], 30900)
                         self.delete_offers()
 
+    def test_a_hidden_rival_still_gets_one_push_before_leaving_within_target(self):
+        self.ws.update_row("vehicles", "ex", {"target_otd": "31000"})
+        self.quote(29200, vin="5XYEXAMPLE0000001")
+        financed = self.quote(
+            30200, "dealer_financing", full_lines=True, vin="5XYEXAMPLE0000002", date="2027-03-02"
+        )
+        self.quote(29722, dealer=BETA)
+        brief = self.brief()
+        self.assertEqual(brief["quote_id"], financed["id"])
+        lines = next(o for o in brief["offers"] if o["id"] == financed["id"])["lines"]
+        result = self.decide(financed, paperwork=lines)
+        self.assertEqual((result["code"], result["word"]), ("push", "PUSH ONCE"))
+        self.assertIsNone(result["beat_on_screen"])
+        self.assertEqual(result["push_line"], export.load_tactics_data()["visit_lines"]["push_no_rival"])
+        shown = str({k: v for k, v in result.items() if k != "limits"})
+        for hint in ("29,722", "29722", "478", "other written price"):
+            self.assertNotIn(hint, shown)
+
     def test_a_rival_below_their_price_without_financing_is_shown_with_its_condition(self):
         self.quote(31500)
         financed = self.quote(31850, "dealer_financing")
