@@ -506,8 +506,8 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
     confirm or their written total to itemize, and `unconfirmed` their quote that does not say whether
     it depends on financing. `itemize` is their totals with no better itemized price, one per financing
     condition, `own` first when that is what the step asks for. `hold` is the lowest written price to
-    hold them to after a visit when there is none to cite, or None when a lower total stands that
-    is not named because of add-ons on a quote, or a quote stands below the total it would name.
+    hold them to after a visit when there is none to cite, or None when a quote or total of theirs
+    stands below it, on either financing condition.
     """
     quotes = _own_itemized(analyzed, dealer_id, vehicle_id)
     totals = own_totals(analyzed, dealer_id, vehicle_id)
@@ -550,9 +550,7 @@ def price_step(analyzed: list[dict], dealer_id: str, vehicle_id: str) -> dict:
     ):
         quote = None
     hold = pick_best([o for o in (*itemize, quote) if o])
-    lower_stands = hold and any(
-        o["otd_number"] < hold["otd_number"] for o in totals + (quotes if is_written_total(hold) else [])
-    )
+    lower_stands = hold and any(o["otd_number"] < hold["otd_number"] for o in totals + quotes)
     step["hold"] = None if lower_stands else hold
     if itemize:
         return {**step, "kind": "ask_itemized", "own": itemize[0]}

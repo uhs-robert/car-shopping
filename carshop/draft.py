@@ -7,7 +7,13 @@ from datetime import date
 
 from carshop import analysis
 from carshop.schema import ValidationError
-from carshop.workspace import CONFIRM_TEMPLATE, ITEMIZE_TEMPLATE, WEB_FORM_TEMPLATE, Workspace
+from carshop.workspace import (
+    CONFIRM_TEMPLATE,
+    ITEMIZE_TEMPLATE,
+    NO_PRICE_TEMPLATE,
+    WEB_FORM_TEMPLATE,
+    Workspace,
+)
 
 NO_CITABLE = "(no citable offer yet)"
 
@@ -105,9 +111,15 @@ def draft_context(
 
     confirming = current == 2 and step["kind"] in ("confirm_quote", "confirm_financing")
     itemizing = current == 2 and own_total is not None
-    template = ws.read_template(
-        CONFIRM_TEMPLATE if confirming else ITEMIZE_TEMPLATE if itemizing else current
-    )
+    template_name = current
+    if confirming:
+        template_name = CONFIRM_TEMPLATE
+    elif itemizing:
+        template_name = ITEMIZE_TEMPLATE
+    elif current == 4 and not cite:
+        # A file of its own, so a workspace holding an older round-4.md still gets this message.
+        template_name = NO_PRICE_TEMPLATE
+    template = ws.read_template(template_name)
     due = config["rounds"].get(f"due_{current}", "")
     warnings = []
     if confirming or itemizing:
