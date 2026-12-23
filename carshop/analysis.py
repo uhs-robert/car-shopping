@@ -1460,6 +1460,18 @@ def _their_price(state: dict, dealer_id: str, vehicle_id: str, labels: dict) -> 
     }
 
 
+def _own_amounts(state: dict, dealer_id: str, vehicle_id: str) -> list[float]:
+    """The dealer's own prices a message to them may name: the ones price_step, and so a draft, works
+    from. With no vehicle the message may be about any car they quoted."""
+    offers = state["offers"]
+    cars = [vehicle_id] if vehicle_id else {o["vehicle_id"] for o in offers if o["dealer_id"] == dealer_id}
+    used = []
+    for car in cars:
+        step = price_step(offers, dealer_id, car)
+        used += [step["own"], step["unconfirmed"], step["hold"], *step["itemize"]]
+    return sorted({o["otd_number"] for o in used if o})
+
+
 def _needs_doing_now(action: dict, today: date) -> bool:
     """A task with no date, or one that is close, is the owner's move now."""
     due = action.get("due", "")
@@ -1494,10 +1506,11 @@ def overview(state: dict, today: date) -> dict:
     not_contacted, quiet}.
     `cars` has one entry per configured car: {vehicle_id, car, price} plus, when it has a price,
     {dealer_id, to_target, citable, notes, cite}. The three groups hold rows {dealer_id, kind, step,
-    more, theirs, draft_rounds}; a task with no dealer is a row with a blank dealer_id, and a declined
+    more, theirs, draft_rounds, own_amounts}; a task with no dealer is a row with a blank dealer_id, and a declined
     dealer has a row only for a task that is due. Each dealer is in exactly one of the groups or the last
     three lists, which hold ids of dealers with no row. `your_move_shown` is how many of those rows are
-    drawn before "Show more", which never hides an overdue task.
+    drawn before "Show more", which never hides an overdue task that has a row of its own (no dealer, or a
+    declined one). A dealer's overdue task keeps that dealer's place in the order.
     """
     vehicles = {v["id"]: v for v in state["vehicles"]}
     labels = car_labels(vehicles)
@@ -1535,6 +1548,7 @@ def overview(state: dict, today: date) -> dict:
             "more": list(dict.fromkeys(a["step"] for a in others if a["step"] != step)),
             "theirs": _their_price(state, dealer_id, vehicle_id, labels) if dealer_id else None,
             "draft_rounds": draft_rounds,
+            "own_amounts": _own_amounts(state, dealer_id, shown["vehicle_id"]) if draft_rounds else [],
         }
 
     # (due date, row) for tasks that no dealer's place in the groups stands for.
@@ -1596,7 +1610,7 @@ def overview(state: dict, today: date) -> dict:
     leading = sum(1 for r in moves if not sort_keys[r["dealer_id"]][0] or not sort_keys[r["dealer_id"]][1])
     moves[leading:leading] = overdue
     moves += [entry for _, entry in task_rows if entry not in overdue]
-    result["your_move_shown"] = max(_ROWS_SHOWN, leading + len(overdue))
+    result["your_move_shown"] = max(_ROWS_SHOWN, leading + len(overdue) if overdue else 0)
     return result
 
 

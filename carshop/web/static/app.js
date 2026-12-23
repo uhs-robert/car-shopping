@@ -331,11 +331,13 @@ const draft_anchor = (path) => `draft_${path.replace(/[^a-zA-Z0-9-]/g, (c) => `_
 
 const amounts_in = (text) => (text.match(/\$\d[\d,]*(\.\d+)?/g) || []).map((found) => Number(found.replace(/[$,]/g, "")));
 
-// A draft matches on dealer and round only, so it can predate a price. It still says what the step says
-// when it names every amount of the step, and no other but the dealer's own.
+// A draft matches on dealer and round only, so it can predate a price. It is taken as current when it names
+// no amount beyond the step's and the dealer's own, and, for a counter, every price the step says to beat.
+// Other steps' drafts need not repeat the dealer's price back to them.
 function draft_is_current(draft, row) {
   const in_step = amounts_in(row.step), in_draft = amounts_in(`${draft.subject || ""} ${draft.body || ""}`);
-  return in_step.every((n) => in_draft.includes(n)) && in_draft.every((n) => in_step.includes(n) || n === row.theirs?.otd);
+  if (row.kind === "counter" && !in_step.every((n) => in_draft.includes(n))) return false;
+  return in_draft.every((n) => in_step.includes(n) || row.own_amounts.includes(n));
 }
 
 // The unsent draft for the first of the row's rounds that has one. Phone scripts are not sent.
