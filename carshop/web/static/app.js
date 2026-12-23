@@ -283,6 +283,59 @@ function history_html(ids) {
   return fold("offer_history", `Show history (${ids.length} replaced)`, table_html("history", ["Dealer", "Car", "OTD", "Kind", "Date", ""], rows, "stack"));
 }
 
+/* ---------- the best deals ---------- */
+
+// Who holds which place is decided in analysis.best_deals; this only words it.
+const PLACES = ["1st", "2nd", "3rd"];
+const DEAL_TITLES = { with: "With their financing", without: "Without their financing" };
+
+const dealer_link = (id) => {
+  const city = by_id(state.dealers, id)?.city;
+  return `<a href="#/dealers/dealer_${esc(id)}">${esc(dealer_name(id))}</a>${city ? ` <span class="small muted">${esc(city)}</span>` : ""}`;
+};
+
+function real_total_html(real) {
+  if (!real) return "Interest unknown";
+  const total = `Real total ${real.estimate ? "about " : ""}${money(real.total)}${real.estimate ? " (estimate: terms not confirmed)" : ""}`;
+  return `${total}${real.fee_not_included ? ", early payoff fee not included" : ""}`;
+}
+
+function deal_html(entry, show_real) {
+  const tags = [
+    entry.not_itemized ? '<span class="tag warn">not itemized</span>' : "",
+    entry.expires_soon ? `<span class="tag warn">expires soon: ${esc(short_date(entry.expires_soon))}</span>` : "",
+    declined_tag(entry.dealer_id),
+  ].join("");
+  return `<li><span class="place">${PLACES[entry.place - 1]}</span><div>${dealer_link(entry.dealer_id)}
+    <div>${price_button(entry.offer_id, money(entry.otd))}${entry.behind ? ` <span class="small muted">${money(entry.behind)} behind 1st</span>` : ""}</div>
+    ${show_real ? `<div class="small">${real_total_html(entry.real)}</div>` : ""}${tags ? `<div>${tags}</div>` : ""}</div></li>`;
+}
+
+function not_ranked_html(held) {
+  const would = held.would.map((w) => `${PLACES[w.place - 1]} ${DEAL_TITLES[w.condition].toLowerCase()}`).join(", ");
+  return `<li>${dealer_link(held.dealer_id)} ${price_button(held.offer_id, money(held.otd))}
+    <div class="small muted">${esc(capitalize(held.reasons.join(", ")))}. Would be ${would}.</div></li>`;
+}
+
+function vehicle_deals_html(deals, plan_set) {
+  const lists = Object.entries(DEAL_TITLES).map(([condition, title]) => {
+    const entries = deals.lists[condition].map((e) => deal_html(e, plan_set && condition === "with")).join("");
+    return `<div><h3>${title}</h3>${entries ? `<ol>${entries}</ol>` : '<p class="muted">No price takes a place.</p>'}</div>`;
+  });
+  return `<section class="card deals"><h2>Best deals: ${esc(vehicle_label(deals.vehicle_id))}</h2>
+    <div class="deal_lists">${lists.join("")}</div>
+    ${deals.flags.map((flag) => `<p class="notice">${esc(flag)}</p>`).join("")}
+    ${deals.not_ranked.length ? `<h3>Not ranked</h3><ul>${deals.not_ranked.map(not_ranked_html).join("")}</ul>` : ""}</section>`;
+}
+
+// A server that was not restarted sends no best_deals.
+function best_deals_html() {
+  const best = state.best_deals;
+  if (!best?.vehicles.length) return "";
+  const no_plan = best.plan_set ? "" : '<p class="muted small">No real totals with interest: set your payment plan in <a href="#/settings">Settings</a>.</p>';
+  return no_plan + best.vehicles.map((deals) => vehicle_deals_html(deals, best.plan_set)).join("");
+}
+
 /* ---------- the overview ---------- */
 
 // What it says is decided in analysis.overview; this only words the numbers and draws the rows.
@@ -418,6 +471,7 @@ const views = {
     const tables = board.tables.map((t) => `<h2>${esc(t.vehicle_id ? vehicle_label(t.vehicle_id) : "Vehicle not recorded")}</h2>${board_table(t)}`);
     return `<h1>Offers</h1>
     ${sold_notice(by_id(state.offers, state.best.overall))}
+    ${best_deals_html()}
     <div class="toolbar"><span class="muted">Lowest price first unless you sort a column. Tap a price to edit or delete it.</span><span class="spacer"></span><button class="primary" data-add="offers">Add offer</button></div>
     ${tables.join("") || '<p class="muted">No prices yet.</p>'}
     ${unpriced_html(board.unpriced)}
