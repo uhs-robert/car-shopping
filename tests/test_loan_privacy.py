@@ -76,6 +76,15 @@ class LeakTests(RivalTestCase):
                 for word in ("payment_plan", "down_payment", "payoff_months", "32,097", "32097"):
                     self.assertNotIn(word, text)
 
+    def test_in_the_state_only_the_offers_page_parts_change_with_the_plan(self):
+        before = self.state()
+        self.set_plan("3500", "10")
+        after = self.state()
+        self.assertNotEqual(after["best_deals"], before["best_deals"])
+        for key in before.keys() - {"config", "board", "best_deals"}:
+            with self.subTest(key):
+                self.assertEqual(after[key], before[key])
+
     def test_new_draft_files_do_not_change_with_the_plan(self):
         def written():
             made = drafts.new_draft(self.ws, ALPHA, 3, today=TODAY)

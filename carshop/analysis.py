@@ -30,6 +30,9 @@ VISIT_FINANCING_WORDS = {
     "": "Financing not said",
 }
 
+# How far down the best-deals lists on the Offers page go.
+BEST_DEAL_PLACES = 3
+
 # A dealer who owes an answer is left to chase the buyer until a due date is this close.
 REMIND_WITHIN_DAYS = 3
 
@@ -1108,7 +1111,8 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
     """Everything the CLI and the dashboard show, as plain JSON-serializable data.
 
     Keys: today, config, vehicles, dealers (each with on_hold), offers (analyzed, each with car_id,
-    car_sold, superseded, outdated_by and expired), board (see offer_board), holds, trade_offers, messages, tasks,
+    car_sold, superseded, outdated_by and expired), board (see offer_board), best_deals (see best_deals),
+    holds, trade_offers, messages, tasks,
     best {overall, overall_citable, by_vehicle; all three are citable offers only}, trade {best, net_cost_best_offer},
     round {current, due, complete, overdue, awaiting_dealers}, waiting (see who_owes),
     guessed_counters, actions, incentive_names, overview (see overview).
@@ -1152,6 +1156,7 @@ def build_state(ws: Workspace, today: date | str | None = None) -> dict:
         "board": offer_board(
             analyzed, dealers, vehicles, waiting, config["preferences"], config["payment_plan"]
         ),
+        "best_deals": best_deals(analyzed, dealers, vehicles, config["payment_plan"], now),
         "trade_offers": rows["trade_offers"],
         "messages": rows["messages"],
         "tasks": rows["tasks"],
@@ -1370,6 +1375,171 @@ def offer_board(
     listed = {o["id"] for o in shown} | {i for entry in unpriced for i in entry["offer_ids"]}
     history = _in_log_order([o for o in analyzed if o["id"] not in listed], "date", "round")
     return {"tables": tables, "unpriced": unpriced, "history": [o["id"] for o in reversed(history)]}
+
+
+# --- the best deals on the offers page ---------------------------------------
+
+
+def _kept_out_reasons(offer: dict) -> list[str]:
+    """Why a written total takes no place, empty when it may take one."""
+    return [
+        words
+        for words, applies in (
+            ("estimate", offer["otd_kind"] == "estimate"),
+            ("advertised price", offer["otd_kind"] == "advertised"),
+            ("expired", offer["expired"]),
+            ("financing not stated", not offer["financing"]),
+        )
+        if applies
+    ]
+
+
+def _lowest_per_dealer(quotes: list[dict]) -> list[dict]:
+    """Each dealer's lowest quote, lowest first. Of equal totals the one with less against it, then the
+    itemized one, stands for the dealer."""
+    lowest = {}
+    for offer in sorted(
+        quotes,
+        key=lambda o: (o["otd_number"], len(_kept_out_reasons(o)), not _is_itemized_total(o)),
+    ):
+        lowest.setdefault(offer["dealer_id"], offer)
+    return list(lowest.values())
+
+
+def _place(total: float, rivals: list[dict]) -> int:
+    """Equal totals share a place, and the place after them is skipped."""
+    return 1 + sum(rival["otd_number"] < total for rival in rivals)
+
+
+def _deal_entry(offer: dict, ranked: list[dict], today: date, payment_plan: dict) -> dict:
+    terms = loan_terms(offer, payment_plan)
+    estimate = terms["estimate"] if offer["financing"] == "with" else None
+    soon = offer["expiry"] and (date.fromisoformat(offer["expiry"]) - today).days <= REMIND_WITHIN_DAYS
+    real = None
+    if estimate:
+        real = {
+            "total": estimate["real_total"],
+            "estimate": bool(terms["not_confirmed"]),
+            "fee_not_included": estimate["fee_not_included"],
+        }
+    return {
+        "offer_id": offer["id"],
+        "dealer_id": offer["dealer_id"],
+        "place": _place(offer["otd_number"], ranked),
+        "otd": offer["otd_number"],
+        "behind": round(offer["otd_number"] - ranked[0]["otd_number"], 2),
+        "not_itemized": not _is_itemized_total(offer),
+        "expires_soon": offer["expiry"] if soon else "",
+        "real": real,
+    }
+
+
+def _real_words(real: dict) -> str:
+    return ("about " if real["estimate"] else "") + dollars(real["total"])
+
+
+def _flip_flags(financed: list[dict], unfinanced: list[dict], names: dict[str, str]) -> list[str]:
+    """Where going by real total would order two ranked prices the other way."""
+    known = [entry for entry in financed if entry["real"]]
+    flags = []
+    for index, lower in enumerate(known):
+        for higher in known[index + 1 :]:
+            if lower["otd"] < higher["otd"] and lower["real"]["total"] > higher["real"]["total"]:
+                flags.append(
+                    f"With financing, {names[lower['dealer_id']]} is written lower than "
+                    f"{names[higher['dealer_id']]}, but its real total is higher: "
+                    f"{_real_words(lower['real'])} against {_real_words(higher['real'])}."
+                )
+    for entry in known:
+        beaten = [
+            f"{names[cash['dealer_id']]} ({dollars(cash['otd'])})"
+            for cash in unfinanced
+            if entry["otd"] < cash["otd"] < entry["real"]["total"]
+        ]
+        if beaten:
+            flags.append(
+                f"{names[entry['dealer_id']]} with financing is written lower than these without it, but "
+                f"its real total of {_real_words(entry['real'])} is higher: {', '.join(beaten)}."
+            )
+    return flags
+
+
+def _vehicle_deals(quotes: list[dict], names: dict, today: date, payment_plan: dict) -> dict:
+    """The two lists of one vehicle, and the quotes kept out that would have made one of them."""
+    valid = [o for o in quotes if not _kept_out_reasons(o)]
+    kept_out = [o for o in quotes if _kept_out_reasons(o)]
+    lists, not_ranked = {}, {}
+    for condition in ("with", "without"):
+        ranked = _lowest_per_dealer([o for o in valid if o["financing"] == condition])
+        entries = [_deal_entry(o, ranked, today, payment_plan) for o in ranked]
+        lists[condition] = [e for e in entries if e["place"] <= BEST_DEAL_PLACES]
+        own = {o["dealer_id"]: o["otd_number"] for o in ranked}
+        # One that states no financing may turn out to belong to either list.
+        for offer in _lowest_per_dealer([o for o in kept_out if o["financing"] in (condition, "")]):
+            # The dealer's own ranked price is already as good as anything this one could get them.
+            if offer["otd_number"] >= own.get(offer["dealer_id"], math.inf):
+                continue
+            place = _place(offer["otd_number"], [o for o in ranked if o["dealer_id"] != offer["dealer_id"]])
+            if place > BEST_DEAL_PLACES:
+                continue
+            held = not_ranked.setdefault(
+                offer["id"],
+                {
+                    "offer_id": offer["id"],
+                    "dealer_id": offer["dealer_id"],
+                    "otd": offer["otd_number"],
+                    "reasons": _kept_out_reasons(offer),
+                    "would": [],
+                },
+            )
+            held["would"].append({"condition": condition, "place": place})
+    return {
+        "lists": lists,
+        "flags": _flip_flags(lists["with"], lists["without"], names),
+        "not_ranked": sorted(not_ranked.values(), key=lambda held: held["otd"]),
+    }
+
+
+def best_deals(
+    analyzed: list[dict],
+    dealers: list[dict],
+    vehicles: dict[str, dict],
+    payment_plan: dict,
+    today: date,
+) -> dict:
+    """Who is 1st, 2nd and 3rd on each vehicle, by written total.
+
+    {plan_set, vehicles: [{vehicle_id, lists: {with, without}, flags: [sentence], not_ranked}]}. A
+    list entry is {offer_id, dealer_id, place, otd, behind, not_itemized, expires_soon, real}, where
+    `real` is {total, estimate, fee_not_included} or None when the interest is unknown. A not_ranked
+    entry is {offer_id, dealer_id, otd, reasons, would: [{condition, place}]}. Real totals and flags
+    give the buyer's payment plan away, so this belongs only where the buyer alone reads.
+    """
+    names = {d["id"]: d["name"] for d in dealers}
+    standing = [
+        o
+        for o in analyzed
+        if o["dealer_id"] in names
+        and o["vehicle_id"]
+        and o["otd_number"] is not None
+        and not o["superseded"]
+        and not o["car_sold"]
+    ]
+    vehicle_ids = sorted({o["vehicle_id"] for o in standing}, key=lambda vid: _vehicle_order(vid, vehicles))
+    return {
+        "plan_set": all(
+            to_number(payment_plan.get(key)) is not None for key in ("down_payment", "payoff_months")
+        ),
+        "vehicles": [
+            {
+                "vehicle_id": vehicle_id,
+                **_vehicle_deals(
+                    [o for o in standing if o["vehicle_id"] == vehicle_id], names, today, payment_plan
+                ),
+            }
+            for vehicle_id in vehicle_ids
+        ],
+    }
 
 
 # --- the overview page -------------------------------------------------------
