@@ -383,17 +383,10 @@ class AprAlternativeTests(RivalTestCase):
                 self.assertEqual(self.visit_quote(), low["id"])
                 self.delete(low, high)
 
-    def test_the_visit_never_crosses_cars_or_financing_conditions(self):
-        for first, last in (
-            ({"vin": "5XYEXAMPLE0000001"}, {"vin": "5XYEXAMPLE0000002"}),
-            ({"method": "cash"}, {}),
-            ({}, {"method": "cash"}),
-        ):
-            with self.subTest(first=first, last=last):
-                low = self.rate(29000, "4.9", **first)
-                high = self.rate(30000, "1.9", **last)
-                self.assertEqual(self.visit_quote(), high["id"])
-                self.delete(low, high)
+    def test_the_visit_never_crosses_cars(self):
+        self.rate(29000, "4.9", vin="5XYEXAMPLE0000001")
+        high = self.rate(30000, "1.9", vin="5XYEXAMPLE0000002")
+        self.assertEqual(self.visit_quote(), high["id"])
 
     def test_the_visit_never_returns_to_a_revised_quote_that_is_not_itemized(self):
         self.rate(28000, "4.9", otd_kind="")
@@ -459,7 +452,7 @@ class LowestDealerTests(RivalTestCase):
         self.assertEqual((result["beat_on_screen"], result["limits"]["beat"]), (None, 31000.0))
         self.assertEqual(result["push_line"], words["push_no_rival"])
         result = analysis.visit_decision(self.ws, ALPHA, {**request, "spoken": 31500}, words)
-        self.assertEqual((result["code"], result["beat_on_screen"]), ("spoken_no_beat", 31000.0))
+        self.assertEqual((result["code"], result["beat_on_screen"]), ("spoken_no_beat", None))
 
     def test_the_visit_hides_a_price_above_theirs_once_add_ons_come_off(self):
         self.ws.update_row("offers", "o1", {"otd": "31200", "sale_price": "30400", "add_ons": "Tint:800"})
@@ -803,6 +796,179 @@ class TemplateTests(RivalTestCase):
         self.assertRegex(text, r"^[A-Za-z0-9 ,.]+$")
         self.assertLessEqual(text.count("."), 3)
         self.assertLess(len(text), 300)
+
+
+class VisitFinancingTests(RivalTestCase):
+    """What a visit says about financing, and which of a dealer's two prices it goes by."""
+
+    FULL_LINES = {"tax": "2000", "fees": "Doc fee:500"}
+
+    def quote(self, otd, method="cash", dealer=ALPHA, full_lines=False, **fields):
+        lines = {"sale_price": str(otd - 2500), **self.FULL_LINES} if full_lines else {}
+        return self.offer(dealer, otd, method, **{"date": "2027-03-01", **lines, **fields})
+
+    def brief(self):
+        return export.visit_brief(self.ws, ALPHA, TODAY)
+
+    def decide(self, offer, **request):
+        words = export.load_tactics_data()["visit_lines"]
+        return analysis.visit_decision(self.ws, ALPHA, {"offer_id": offer["id"], **request}, words)
+
+    def delete_offers(self):
+        for offer in self.ws.read_table("offers"):
+            self.ws.delete_row("offers", offer["id"])
+
+    def test_a_rival_above_their_price_without_financing_is_never_shown(self):
+        for full_lines in (True, False):
+            for own_kind in ("itemized", ""):
+                for method in ("cash", ""):
+                    with self.subTest(full_lines=full_lines, own_kind=own_kind, method=method):
+                        # Another VIN, so an unstated condition replaces neither quote.
+                        self.quote(
+                            30500, method, full_lines=full_lines, otd_kind=own_kind, vin="5XYEXAMPLE0000001"
+                        )
+                        financed = self.quote(
+                            31850,
+                            "dealer_financing",
+                            full_lines=full_lines,
+                            vin="5XYEXAMPLE0000002",
+                            date="2027-03-02",
+                        )
+                        self.quote(30900, dealer=BETA)
+                        brief = self.brief()
+                        self.assertEqual(brief["quote_id"], financed["id"])
+                        self.assertFalse(brief["best_competing"]["on_screen"])
+                        limits = brief["cheatsheet"].pop("limits")
+                        self.assertEqual(limits["beat"], "$30,900")
+                        self.assertEqual(brief["cheatsheet"]["beat"], "See my limits")
+                        self.assertNotIn("30,900", str(brief["cheatsheet"]))
+                        self.assertNotIn("No financing needed", str(brief["cheatsheet"]))
+                        result = self.decide(financed)
+                        self.assertIsNone(result["beat_on_screen"])
+                        self.assertNotIn("30,900", result["push_line"])
+                        self.assertEqual(result["limits"]["beat"], 30900)
+                        self.delete_offers()
+
+    def test_a_rival_below_their_price_without_financing_is_shown_with_its_condition(self):
+        self.quote(31500)
+        financed = self.quote(31850, "dealer_financing")
+        self.quote(30900, "outside_loan", dealer=BETA)
+        brief = self.brief()
+        self.assertEqual(
+            (brief["cheatsheet"]["beat"], brief["cheatsheet"]["beat_financing"]),
+            ("$30,900", "No financing needed"),
+        )
+        self.assertIn("no financing needed", self.decide(financed)["push_line"])
+
+    def test_the_visit_opens_on_the_lower_of_two_conditions_in_any_log_order(self):
+        cases = (
+            ({"otd": 30500}, {"otd": 31850, "method": "dealer_financing"}),
+            ({"otd": 29500, "method": "dealer_financing"}, {"otd": 30500}),
+            ({"otd": 30500}, {"otd": 30500, "method": "dealer_financing"}),
+            ({"otd": 30500}, {"otd": 31000, "method": "dealer_financing", "otd_kind": ""}),
+            ({"otd": 29500, "method": "dealer_financing", "otd_kind": ""}, {"otd": 30500}),
+            ({"otd": 30500, "otd_kind": ""}, {"otd": 31000, "method": "dealer_financing", "otd_kind": ""}),
+            (
+                {"otd": 30600, "sale_price": "30000", "add_ons": "Tint:600"},
+                {"otd": 30500, "method": "dealer_financing"},
+            ),
+        )
+        for opens_on, other in cases:
+            for reverse in (False, True):
+                for days in (("01", "01"), ("01", "02"), ("02", "01")):
+                    with self.subTest(opens_on=opens_on, other=other, reverse=reverse, days=days):
+                        rows = [
+                            {**opens_on, "date": f"2027-03-{days[0]}"},
+                            {**other, "date": f"2027-03-{days[1]}"},
+                        ]
+                        added = [self.quote(**row) for row in (reversed(rows) if reverse else rows)]
+                        self.assertEqual(self.brief()["quote_id"], added[-1 if reverse else 0]["id"])
+                        self.delete_offers()
+
+    def test_a_lower_total_counts_for_the_condition_it_belongs_to(self):
+        cash = self.quote(31000)
+        self.quote(30800, "dealer_financing", date="2027-03-02")
+        self.quote(30500, otd_kind="", date="2027-03-03")
+        self.assertEqual(self.brief()["quote_id"], cash["id"])
+
+    def test_the_cheaper_apr_is_compared_with_the_price_without_financing(self):
+        both = {"method": "dealer_financing", "round": "2"}
+        low = self.quote(30000, apr="4.9", **both)
+        self.quote(30900, apr="1.9", **both)
+        cash = self.quote(30500, date="2027-03-02")
+        self.assertEqual(self.brief()["quote_id"], low["id"])
+        self.ws.update_row("offers", cash["id"], {"otd": "29900"})
+        self.assertEqual(self.brief()["quote_id"], cash["id"])
+
+    def test_two_conditions_on_two_known_cars_open_on_the_latest(self):
+        self.quote(30000, vin="5XYEXAMPLE0000001")
+        latest = self.quote(31000, "dealer_financing", vin="5XYEXAMPLE0000002")
+        self.assertEqual(self.brief()["quote_id"], latest["id"])
+
+    def test_a_replaced_quote_never_opens_the_visit(self):
+        self.quote(29000)
+        self.quote(31000, date="2027-03-02")
+        financed = self.quote(30500, "dealer_financing", date="2027-03-03")
+        self.assertEqual(self.brief()["quote_id"], financed["id"])
+
+    def test_every_price_of_theirs_carries_its_own_condition(self):
+        cases = (
+            ("cash", "Without their financing", "It doesn't need their financing"),
+            ("outside_loan", "Without their financing", "It doesn't need their financing"),
+            ("dealer_financing", "With their financing", "It still needs their financing, as quoted"),
+            ("", "Financing not said", "I asked whether it needs their financing"),
+        )
+        for full_lines in (True, False):
+            for method, words, check in cases:
+                with self.subTest(full_lines=full_lines, method=method):
+                    self.quote(31000, method, full_lines=full_lines)
+                    brief = self.brief()
+                    sheet = brief["cheatsheet"]
+                    self.assertEqual(brief["offers"][0]["financing_words"], words)
+                    self.assertEqual(sheet["quote_financing"], words)
+                    self.assertIn(check, sheet["sign_if"])
+                    printed = export.render_brief_text(brief)
+                    self.assertIn(f"Their quote: $31,000 ({words[0].lower()}{words[1:]})", printed)
+                    self.assertIn(f"[ ] {check}", printed)
+                    self.delete_offers()
+
+    def test_a_lower_total_is_not_labeled_with_the_condition_of_the_quote(self):
+        self.quote(31000)
+        self.quote(30500, "", otd_kind="", date="2027-03-02")
+        brief = self.brief()
+        sheet = brief["cheatsheet"]
+        self.assertEqual(brief["offers"][0]["lower_total"]["financing_words"], "Financing not said")
+        self.assertEqual(sheet["quote_financing"], "Without their financing")
+        self.assertEqual(sheet["lower_total_financing"], "Financing not said")
+        self.assertIn("I asked whether it needs their financing", sheet["sign_if"])
+        self.assertIn("Lower total they wrote: $30,500 (financing not said)", export.render_brief_text(brief))
+
+    def test_a_dealer_with_no_quote_gets_no_condition(self):
+        sheet = self.brief()["cheatsheet"]
+        self.assertEqual((sheet["quote"], sheet["quote_financing"]), ("None yet", ""))
+
+    def test_a_lower_financed_rival_is_only_under_the_limits(self):
+        own = self.quote(31000, full_lines=True)
+        self.quote(29000, "dealer_financing", dealer=BETA)
+        brief = self.brief()
+        self.assertIn("Lowest with financing $29,000", export.render_brief_text(brief))
+        self.assertEqual(brief["cheatsheet"].pop("limits")["financed_beat"], "$29,000")
+        self.assertNotIn("29,000", str(brief["cheatsheet"]))
+        lines = [{**line, "extra": False} for line in brief["offers"][0]["lines"]]
+        with_rival = self.decide(own, paperwork=lines)
+        self.assertEqual(with_rival["limits"].pop("financed_beat"), 29000)
+        self.assertNotIn("29000", str(with_rival))
+        self.ws.delete_row("offers", "o2")
+        without_rival = self.decide(own, paperwork=lines)
+        self.assertIsNone(without_rival["limits"].pop("financed_beat"))
+        self.assertEqual(with_rival, without_rival)
+
+    def test_a_financed_rival_that_is_not_lower_is_left_out(self):
+        own = self.quote(31000)
+        self.quote(30800, "dealer_financing", dealer=BETA)
+        self.quote(30500, otd_kind="", date="2027-03-02")
+        self.assertIsNone(self.decide(own)["limits"]["financed_beat"])
+        self.assertEqual(self.brief()["cheatsheet"]["limits"]["financed_beat"], "")
 
 
 if __name__ == "__main__":

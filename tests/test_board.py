@@ -334,9 +334,10 @@ class OwnTotalTests(BoardTestCase):
                 self.assertNotIn("( financing", context["draft"])
 
     def test_prices_with_and_without_their_financing_stay_apart(self):
-        self.total(ALPHA, 29000, "dealer_financing", date="2027-03-05")
+        financed = self.total(ALPHA, 29000, "dealer_financing", date="2027-03-05")
         self.assertEqual(self.own()[:2], ("counter", [30000]))
-        self.assertEqual(self.shown_at_the_visit(), (self.itemized["id"], None))
+        self.assertEqual(self.shown_at_the_visit(), (financed["id"], None))
+        self.assertIsNone(self.limit_of(self.itemized))
         self.offer(GAMMA, 29500, "dealer_financing", date="2027-03-01")
         self.assertEqual(self.own()[:2], ("counter", [30000]))
 

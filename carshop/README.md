@@ -54,7 +54,7 @@ overview {days_left, round_ends_in, cars, your_move, your_move_shown, waiting, o
 
 ### Which price is cited to whom
 
-`price_step` decides it for one dealer and one car, and the actions, drafts and `context` all use it. The visit uses `competing_prices`, the same lookup without the "lower than theirs" rule, and `beat_limit` to keep a price above the dealer's own written total off the screen.
+`price_step` decides it for one dealer and one car, and the actions, drafts and `context` all use it. The visit uses `competing_prices`, the same lookup without the "lower than theirs" rule, and `beat_limit` to keep a price above the dealer's own written price off the screen. That limit is their lowest price without their financing, itemized or not, or their lowest with it when they wrote no other: the rule `price_step` cites by.
 
 - The same car is the same vehicle entry in the config. An offer with no vehicle matches nothing.
 - A price is cited only when it is lower than the dealer's own price, itemized or a standing written total. Add-ons in their price are taken off before comparing.
@@ -64,7 +64,7 @@ overview {days_left, round_ends_in, cars, your_move, your_move_shown, waiting, o
   - An expired total still counts, and the action and the draft's warnings say it has expired.
 - Up to two prices: the lowest without a financing condition (`cash`, `outside_loan`), and the lowest with one (`dealer_financing`) when that is lower still. A financed price is never cited alone to a dealer who quoted only an unfinanced one.
 - A price with no `payment_method` is not cited to anyone until its dealer says whether it depends on financing. As that dealer's own price it is compared only with unfinanced ones, which holds whichever way they answer.
-- A dealer's later itemized quote replaces their earlier one on the same car, unless both name different VINs or different financing conditions. One that does not state its condition or its vehicle replaces either. Two quotes with the same stated date, the same round (or none on both), the same vehicle, the same known financing condition and two different stated APRs are a choice the dealer offered, so both stand; a visit is checked against the cheaper of the choice. A replaced offer is `superseded` and never cited.
+- A dealer's later itemized quote replaces their earlier one on the same car, unless both name different VINs or different financing conditions. One that does not state its condition or its vehicle replaces either. Two quotes with the same stated date, the same round (or none on both), the same vehicle, the same known financing condition and two different stated APRs are a choice the dealer offered, so both stand; a visit is checked against the cheaper of the choice. When a price with and a price without their financing stand for one car, `default_quote` opens the visit on the lower, itemized or not, counting a lower total on the same terms and leaving out unwanted add-ons; a tie goes to the one without. A replaced offer is `superseded` and never cited.
 - A later written total with no breakdown (blank `otd_kind`) that is higher than an itemized quote supersedes it too, and is named in its `outdated_by`. A later lower total brings the quote back only when it states the same financing condition and leaves no doubt about the VIN. Estimates and advertised prices never do this. A total that was itself replaced is history, not a price; a visit is then checked against the latest quote standing on the same terms, else on the same car, and `next` asks for itemizing only while a written total stands for that car.
 - A quote that is not itemized is superseded by any later priced quote for the same thing, except that an estimate or advertised price never supersedes a written total (blank `otd_kind`). A dealer's row ranks by an itemized or written total whenever they have one for that vehicle.
 - A dealer on hold (`hold_until` is today or later) is left out of `waiting` when the buyer owes them, and gets no message action; `holds` lets `next`, `status` and the Actions page say so.
@@ -100,7 +100,7 @@ Paperwork is `[{category, label, amount}]` with category one of `price`, `tax`, 
 
 ### Visit brief (`visit_brief`)
 
-`{today, dealer, vehicles, offers (+ lines, itemized, quote_total, is_written_quote, lower_total {otd, date, expiry, expired}|null), quote_id, best_competing {otd, vehicle_id, citable, sold, on_screen}|null, incentives [{name, asked, offered}], messages, trade, tactics, phone_scripts, visit_lines, visit_replies, cheatsheet}`. The brief never carries a rival dealer's name. `cheatsheet` is ready-made text that the printed page and `carshop brief` both render.
+`{today, dealer, vehicles, offers (+ lines, itemized, quote_total, is_written_quote, financing_words, lower_total {otd, date, expiry, expired, financing, financing_words}|null), quote_id, new_price_words, rival_words, best_competing {otd, vehicle_id, citable, sold, on_screen}|null, incentives [{name, asked, offered}], messages, trade, tactics, phone_scripts, visit_lines, visit_replies, cheatsheet}`. The brief never carries a rival dealer's name. `cheatsheet` is ready-made text that the printed page and `carshop brief` both render. The financing words belong to the number they stand beside, so a lower total has its own, and a price new on their paper has `new_price_words`.
 
 ### Visit decision (`POST /api/verdict/<dealer id>`)
 
@@ -108,6 +108,7 @@ Sign, counter, your call or leave is decided here and unit tested; the page only
 
 - Every quoted line must be confirmed before `sign`, and a spoken price never signs.
 - `limits.own_total` is the dealer's lowest standing written total for the quote's car, financing condition and APR (`own_total_for`), and `limits.own_total_expired` the day it ran out, if it has. The page shows that day, and that a higher price can be accepted by adding an offer, only in the limits window. A total for the other of two APR versions sent together is left out. The quote's lines are still checked for added fees, but a paper, new or spoken price above that total answers `over_own_total`, never `sign`, and a new price above it returns no `new_offer`. A quote with no lines is checked against the total instead.
+- `limits.financed_beat` is the lowest price elsewhere that needs financing, when it is below what this dealer wrote (`financed_rival`), and `limits.financed_beat_sold` whether that car is gone. No verdict uses them, and the page shows them only in the limits window.
 - A quote whose lines do not add up to its total counts as a total only: the buyer copies the lines from the dealer's paper until they reach it.
 - A price said out loud is saved as an `estimate`, and no estimate or advertised price is ever the written quote.
 - A quote saved from a new sheet is known by its note, and is described as adding up to its total rather than matching.
