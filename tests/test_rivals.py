@@ -867,6 +867,52 @@ class VisitFinancingTests(RivalTestCase):
         for hint in ("29,722", "29722", "478", "other written price"):
             self.assertNotIn(hint, shown)
 
+    def pushed_verdict(self, offer):
+        lines = next(o for o in self.brief()["offers"] if o["id"] == offer["id"])["lines"]
+        return self.decide(offer, paperwork=lines, pushed=True)
+
+    def test_a_rival_their_own_price_beats_is_my_call_after_the_push(self):
+        self.quote(30500, full_lines=True)
+        financed = self.quote(31850, "dealer_financing", full_lines=True)
+        self.quote(30900, dealer=BETA)
+        for target in ("", "31000", "32000"):
+            with self.subTest(target=target):
+                self.ws.update_row("vehicles", "ex", {"target_otd": target})
+                result = self.pushed_verdict(financed)
+                self.assertEqual((result["code"], result["why"]), ("your_call", "Look at my limits."))
+                self.assertIsNone(result["beat_on_screen"])
+                self.assertNotIn("30,900", str({k: v for k, v in result.items() if k != "limits"}))
+
+    def test_a_rival_they_may_be_shown_still_means_leave_after_the_push(self):
+        self.quote(31500, full_lines=True)
+        financed = self.quote(31850, "dealer_financing", full_lines=True)
+        self.quote(30900, dealer=BETA)
+        result = self.pushed_verdict(financed)
+        self.assertEqual((result["code"], result["beat_on_screen"]), ("no_beat", 30900))
+
+    def test_a_hidden_rival_never_softens_the_walk_away_price_or_the_paperwork(self):
+        self.quote(30500, full_lines=True)
+        financed = self.quote(31850, "dealer_financing", full_lines=True)
+        self.quote(30900, dealer=BETA)
+        lines = next(o for o in self.brief()["offers"] if o["id"] == financed["id"])["lines"]
+        added = [*lines, {"category": "fee", "label": "Dealer prep", "amount": 100, "extra": True}]
+        self.assertEqual(self.decide(financed, paperwork=added, pushed=True)["code"], "mismatch")
+        self.ws.update_row("vehicles", "ex", {"walk_away_otd": "31800"})
+        self.assertEqual(self.pushed_verdict(financed)["code"], "too_high")
+
+    def test_discounts_counted_twice_come_before_the_push_and_my_call(self):
+        self.quote(30500, full_lines=True)
+        after_discounts = {"sale_price": "29350", **self.FULL_LINES, "incentives": "Rebate:1000"}
+        financed = self.quote(31850, "dealer_financing", **after_discounts)
+        self.quote(30600, dealer=BETA)
+        self.assertEqual(self.pushed_verdict(financed)["code"], "your_call")
+        lines = next(o for o in self.brief()["offers"] if o["id"] == financed["id"])["lines"]
+        typed = [{**line, "amount": 29350} if line["category"] == "price" else line for line in lines]
+        for pushed in (False, True):
+            with self.subTest(pushed=pushed):
+                result = self.decide(financed, paperwork=typed, pushed=pushed)
+                self.assertEqual((result["code"], result["word"]), ("counted_twice", "DON'T SIGN"))
+
     def test_a_rival_below_their_price_without_financing_is_shown_with_its_condition(self):
         self.quote(31500)
         financed = self.quote(31850, "dealer_financing")
