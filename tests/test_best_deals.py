@@ -131,6 +131,50 @@ class NotRankedTests(DealTestCase):
         self.assertEqual(self.not_ranked(), [])
 
 
+class SeveralKeptOutTests(DealTestCase):
+    """One dealer with more than one quote that takes no place, each on its own car."""
+
+    def setUp(self):
+        super().setUp()
+        self.offer(ALPHA, 30000)
+
+    def quote(self, total, method="cash", **fields):
+        car = f"5XYEXAMPLE{total:07d}"
+        return self.offer(DELTA, total, method, vin=car, **fields)
+
+    def test_an_expired_price_does_not_hide_one_that_only_lacks_the_financing_answer(self):
+        self.quote(29000, expiry=PAST)
+        self.quote(29500, "")
+        self.assertEqual(
+            self.not_ranked(),
+            [
+                (DELTA, 29000, ["expired"], {"without": 1}),
+                (DELTA, 29500, ["financing not stated"], {"with": 1, "without": 1}),
+            ],
+        )
+
+    def test_an_expired_unstated_price_does_not_hide_a_live_unstated_one(self):
+        self.quote(29000, "", expiry=PAST)
+        self.quote(29500, "")
+        self.assertEqual(
+            [(total, reasons) for _, total, reasons, _ in self.not_ranked()],
+            [
+                (29000, ["expired", "financing not stated"]),
+                (29500, ["financing not stated"]),
+            ],
+        )
+
+    def test_a_price_with_stated_financing_does_not_take_a_list_from_an_unstated_one(self):
+        self.quote(29000, expiry=PAST)
+        self.quote(29500, "", expiry=PAST)
+        self.assertEqual(self.not_ranked()[1][3], {"with": 1, "without": 1})
+
+    def test_a_lower_price_held_back_for_no_more_reasons_hides_the_higher(self):
+        self.quote(29000, expiry=PAST)
+        self.quote(29500, expiry=PAST, otd_kind="estimate")
+        self.assertEqual([total for _, total, _, _ in self.not_ranked()], [29000])
+
+
 class RealTotalTests(DealTestCase):
     LOAN = {"term_months": "60", "min_financed": "0", "payoff_after_months": "0"}
 
@@ -157,6 +201,13 @@ class RealTotalTests(DealTestCase):
         (flag,) = self.deals()["flags"]
         self.assertIn("Alpha is written lower than Beta, but its real total is higher", flag)
 
+    def test_equal_written_totals_say_which_is_cheaper_with_interest(self):
+        self.set_plan()
+        self.financed(ALPHA, 30000, "12")
+        self.financed(BETA, 30000, "1")
+        (flag,) = self.deals()["flags"]
+        self.assertIn("Beta is cheaper than Alpha once interest is counted", flag)
+
     def test_a_financed_real_total_above_a_cash_price_it_beats_is_flagged(self):
         self.set_plan()
         self.financed(ALPHA, 30000, "12")
@@ -172,13 +223,13 @@ class RealTotalTests(DealTestCase):
         self.offer(BETA, 34000, "cash")
         self.assertEqual(self.deals()["flags"], [])
 
-    def test_unconfirmed_terms_make_an_estimate_and_no_apr_is_unknown(self):
+    def test_unconfirmed_terms_are_marked_and_no_apr_is_unknown(self):
         self.set_plan()
         self.financed(ALPHA, 30000, "6")
         self.financed(BETA, 31000, "6", min_financed="")
         self.financed(GAMMA, 32000, "")
         confirmed, unconfirmed, unknown = [e["real"] for e in self.deals()["lists"]["with"]]
-        self.assertEqual((confirmed["estimate"], unconfirmed["estimate"]), (False, True))
+        self.assertEqual((confirmed["unconfirmed"], unconfirmed["unconfirmed"]), (False, True))
         self.assertGreater(confirmed["total"], 30000)
         self.assertIsNone(unknown)
 

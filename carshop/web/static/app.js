@@ -296,7 +296,7 @@ const dealer_link = (id) => {
 
 function real_total_html(real) {
   if (!real) return "Interest unknown";
-  const total = `Real total ${real.estimate ? "about " : ""}${money(real.total)}${real.estimate ? " (estimate: terms not confirmed)" : ""}`;
+  const total = `Real total about ${money(real.total)}${real.unconfirmed ? " (terms not confirmed)" : ""}`;
   return `${total}${real.fee_not_included ? ", early payoff fee not included" : ""}`;
 }
 
