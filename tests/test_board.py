@@ -138,6 +138,12 @@ class RowTests(BoardTestCase):
         self.assertEqual(self.cited(BETA), [(29000.0, "without")])
 
 
+class AfterDiscountPriceTests(BoardTestCase):
+    def test_a_price_recorded_after_discounts_has_its_lines(self):
+        self.offer(ALPHA, 30000, sale_price="28000", tax="2000", incentives="Rebate:2000")
+        self.assertFalse(self.cell()[0]["lines_missing"])
+
+
 class NewerTotalTests(BoardTestCase):
     def setUp(self):
         super().setUp()

@@ -313,6 +313,41 @@ class LineItemTests(unittest.TestCase):
                 analysis.check_line_items_for_offer(ws, "zzz", [])
 
 
+class PriceReadingTests(unittest.TestCase):
+    before = {
+        "sale_price": "30000",
+        "tax": "2000",
+        "incentives": "Dealer discount:1500; Rebate:500",
+        "otd": "30000",
+    }
+    after = {**before, "sale_price": "28000"}
+
+    def price_line(self, offer):
+        line = analysis.quote_lines(offer)[0]
+        return line["label"], line["amount"]
+
+    def test_a_price_recorded_before_discounts_is_left_alone(self):
+        self.assertEqual(analysis.price_reading(self.before), "before")
+        self.assertEqual(self.price_line(self.before), ("Sale price", 30000))
+
+    def test_a_price_recorded_after_discounts_is_raised_by_them(self):
+        self.assertEqual(analysis.price_reading(self.after), "after")
+        self.assertEqual(self.price_line(self.after), ("Price before discounts", 30000))
+        self.assertTrue(analysis.is_itemized(self.after))
+
+    def test_no_reading_leaves_the_lines_as_recorded(self):
+        for offer in ({**self.after, "otd": "31000"}, {**self.after, "otd": ""}):
+            with self.subTest(offer["otd"]):
+                self.assertIsNone(analysis.price_reading(offer))
+                self.assertEqual(self.price_line(offer), ("Sale price", 28000))
+        self.assertIsNone(analysis.price_reading({"otd": "30000", "tax": "2000"}))
+
+    def test_before_wins_when_both_fit(self):
+        self.assertEqual(analysis.price_reading({**self.before, "incentives": "", "otd": "32000"}), "before")
+        tiny = {**self.before, "incentives": "Rebate:0.50", "otd": "32000"}
+        self.assertEqual(analysis.price_reading(tiny), "before")
+
+
 class DraftAndExportTests(unittest.TestCase):
     def test_round_two_context_cites_only_number_never_rival_name(self):
         with tempfile.TemporaryDirectory() as tmp:
