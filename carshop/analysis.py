@@ -2184,8 +2184,8 @@ def visit_verdict(
     if beat_on_screen is not None:
         worth_pushing = total >= beat - 0.005
     else:
-        # A lower price kept off the screen is still worth a push, or a price within target would go
-        # straight to LEAVE below.
+        # A lower price kept off the screen is still worth a push, or a price within target would be
+        # judged below before anyone asked for less.
         hidden_beat_is_as_low = beat is not None and total >= beat - 0.005
         worth_pushing = target is None or total > target + 0.005 or hidden_beat_is_as_low
     if worth_pushing and not pushed:
@@ -2198,10 +2198,12 @@ def visit_verdict(
         else:
             why = f"The other written price is {dollars(total - beat)} lower."
         return verdict("push", "counter", "PUSH ONCE", why, push_line)
-    if beat is not None and total >= beat - 0.005:
+    did_not_beat = beat is not None and total >= beat - 0.005
+    if did_not_beat and can_show_beat(beat, beat_limit):
         why = "They didn't beat the other written price."
         return verdict("no_beat", "leave", "LEAVE", why, words["email_it"])
-    if target is None or total > target + 0.005:
+    # Above `beat_limit` the dealer did beat it, with another price of their own, so leaving is not a given.
+    if did_not_beat or target is None or total > target + 0.005:
         return verdict("your_call", "call", "YOUR CALL", "Look at my limits.", words["think"])
     if new_sheet:
         why = "Every line adds up to their new total and the price is right."
