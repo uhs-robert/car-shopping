@@ -54,21 +54,21 @@ The exact replies, for email and phone, are in `carshop/data/tactics.json` (the 
 | did not say if the price needs their financing | the same confirmation; if you hold a lower price, the counter plus that question | as `next` says |
 | gave no itemized price and no written total | the request for one | `context <dealer id> --round 1` |
 | dodges, or says "come in and we'll work it out" | the next step on the card: two tries, then the manager, then only the round 3 request | card "Dodging the price" |
-| demands the quote, its VIN, or proof for a manager | no total yet: the next step below; already gave an unmarked total: "I have your total", no copy; lowest: only the confirmation | card "Show me the quote"; the round 2 scripts |
-| says "we'll beat any price" or cites a price-match policy | no total yet: the numbers, then the request for a marked total by a date the buyer chooses (with no number to give, only the request for their total); already gave a higher total: the numbers and a date, no copy; lowest: only the confirmation | card "Show me the quote"; the scripts for each round |
+| demands the quote, its VIN, or proof for a manager | no total yet: the next step below; already gave an unmarked total: "I have your total", no excerpt; lowest: only the confirmation | card "Show me the quote"; the round 2 scripts |
+| says "we'll beat any price" or cites a price-match policy | no total yet: the numbers, then the request for a marked total by a date the buyer chooses (with no number to give, only the request for their total); already gave a higher total: the numbers and a date, no excerpt; lowest: only the confirmation | card "Show me the quote"; the scripts for each round |
 
 **"Show me the quote."** One step at a time, and only as far as needed:
 
 1. The numbers only: total, car, and whether it needs financing. For a dealer with no price of their own `context` cites nothing, so take the lowest offer for that car from `carshop status` that is marked `written` or `signed` and not "Replaced by a later quote" or outdated by a newer higher total. If it says "needs their financing", say the price needs financing through that dealer. Skip the number if it is above any price this dealer has mentioned, even an estimate or an advertised one.
-2. If they have given no total: one marked "subject to seeing the competing quote", so the dealer is not held to it if the quote does not check out. Promise a copy only if theirs is the total the buyer chooses. A marked total may be cited to other dealers; note the condition on the offer.
-3. Only if they still refuse to give any total: a blacked-out copy, once, a few days before the round 3 deadline, in exchange for a written promise to send an itemized total the same day and by how much it will beat the quote. Their new total becomes the price to beat, and round 3 still follows.
+2. If they have given no total: one marked "subject to seeing the competing quote", so the dealer is not held to it if the quote does not check out. Promise the key figures from the quote only if theirs is the total the buyer chooses. A marked total may be cited to other dealers; note the condition on the offer.
+3. Only if they still refuse to give any total: an excerpt of the quote, once, a few days before the round 3 deadline, in exchange for a written promise to send an itemized total the same day and by how much it will beat the quote. Their new total becomes the price to beat, and round 3 still follows.
 
-The dealer the buyer chooses, if its total is marked, sees a blacked-out copy before the buyer signs. Keep that promise. The buyer picks one way per dealer:
+The dealer the buyer chooses, if its total is marked, sees an excerpt before the buyer signs. Keep that promise; figures the buyer types out as their own notes keep it too. The buyer picks one way per dealer:
 
-- **At the desk (default).** Bring the copy, push once, then show it just before signing. A marked total is enough for the visit. If the dealer disputes the quote, their total stands or the buyer leaves.
+- **At the desk (default).** Bring the excerpt, push once, then show it just before signing. A marked total is enough for the visit. If the dealer disputes the quote, their total stands or the buyer leaves.
 - **By email before the visit**, when the trip is long or the dealer will not confirm the visit without it. They then send the total without the mark. The cost: they know where they stand before the last push.
 
-Apart from that dealer and the one in step 3, nobody sees a copy: not a dealer with an unmarked total, and not the lowest dealer unless it is the chosen one with a marked total. The owner approves the exact file before any copy goes out. What to black out is in [negotiation-psychology.md](negotiation-psychology.md#when-a-dealer-asks-to-see-the-quote).
+Apart from that dealer and the one in step 3, nobody sees an excerpt: not a dealer with an unmarked total, and not the lowest dealer unless it is the chosen one with a marked total. The owner approves the exact file before any excerpt goes out. It shows only a few chosen lines, never the page they came from; which ones is in [negotiation-psychology.md](negotiation-psychology.md#when-a-dealer-asks-to-see-the-quote).
 
 This wording has been tried on few dealers. Citing the exact car and answering with only the numbers worked in one purchase; everything else here is new. Tell the owner so, and note what each reply brings back.
 

@@ -566,7 +566,7 @@ class TacticsDataTests(unittest.TestCase):
 
     def test_no_reply_promises_privacy_or_hides_which_car_was_quoted(self):
         text = json.dumps(export.load_tactics_data()).lower()
-        for phrase in ("quote private", "quotes private", "comparable"):
+        for phrase in ("quote private", "quotes private", "comparable", "name covered"):
             self.assertNotIn(phrase, text)
 
     def test_the_push_without_a_lower_rival_claims_no_other_price(self):

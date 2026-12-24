@@ -39,11 +39,18 @@ Evidence: moderate for keeping rival prices out of sight and for asking everyone
 
 ## When a dealer asks to see the quote
 
-The request can be honest (a manager wants proof) or a way to avoid giving a number. The steps in the skill suit both, since each one asks for the dealer's own total before it gives anything more. A total marked "subject to seeing the competing quote" takes away the honest objection: they risk nothing by naming it. It also promises that the dealer the buyer chooses will see a copy before the buyer signs, so ask for it only if the buyer will keep that promise. The desk is the default place because the chosen dealer is usually the lowest, and the copy shows them by how much. Shown after the push, it can no longer weaken it. Shown by email beforehand, it can, and that is the price of not making a long trip for a total the dealer might take back.
+The request can be honest (a manager wants proof) or a way to avoid giving a number. The steps in the skill suit both, since each one asks for the dealer's own total before it gives anything more. A total marked "subject to seeing the competing quote" takes away the honest objection: they risk nothing by naming it. It also promises that the dealer the buyer chooses will see the key figures from that quote before the buyer signs, so ask for it only if the buyer will keep that promise. The desk is the default place because the chosen dealer is usually the lowest, and the excerpt shows them by how much. Shown after the push, it can no longer weaken it. Shown by email beforehand, it can, and that is the price of not making a long trip for a total the dealer might take back.
 
-For a dealer that refuses to give any total, a copy comes last because it shows exactly how little they have to beat. Even a small beat is still worth having, since it becomes the new number for everyone else, and that is why it is traded for a written promise and not given away.
+For a dealer that refuses to give any total, an excerpt comes last because it shows exactly how little they have to beat. Even a small beat is still worth having, since it becomes the new number for everyone else, and that is why it is traded for a written promise and not given away.
 
-Before a copy goes out, black out the dealer's name and logo, people, contact details, the VIN, the stock number, and any separate dealer fee whose name or amount could identify them. Cover the buyer's own address and phone too. Send a flattened image, not a PDF with boxes drawn over live text, and give it a neutral file name with its metadata removed.
+An excerpt shows a few chosen lines and nothing else of the page. Hiding the names is not enough: dealers know each other's forms, and a page's layout can give away the dealer or its region. A rival known to be far away is a weaker threat, since the buyer may not make the trip.
+
+- **Show:** the model year and trim, MSRP, dealer discount, each rebate (without its name if the name points to a state or region), the out-the-door total, whether it needs the maker's financing, and the date the price ends.
+- **Leave out:** the page layout, fonts, colors and table lines around those figures; the dealer's name, logo, people and contact details; the VIN and stock number; the tax and separate fee lines, whose names or amounts can point to a dealer or a state; the print date and form numbers; the buyer's own address and phone.
+
+Cut out only those lines and place them on a blank page, since black boxes over the full page keep its layout. Never change a figure, and say it is an excerpt. If the lines themselves still look like one dealer's form, type the figures out instead and call them the buyer's own notes, never the dealer's document. Those notes are an acceptable form of the promised key figures. If asked why parts are missing: "I don't share which dealer a quote came from." Do not say or hint that a far dealer is local.
+
+Send a flattened image, not a PDF with boxes drawn over live text, and give it a neutral file name with its metadata removed.
 
 ## Cialdini's principles as dealer tactics to recognise
 
